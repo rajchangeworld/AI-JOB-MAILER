@@ -28,7 +28,7 @@ export default function AuthLayout({ title, subtitle, children, footer }) {
           <span className="brand-name">AI Job Mailer</span>
         </div>
         <div className="auth__pitch">
-          <h2>Company daalo. AI email dhoonde, draft kare, resume ke saath bheje.</h2>
+          <h2>Add a company. AI finds the email, writes the draft and sends it with your resume.</h2>
           <ul className="auth__features">
             {FEATURES.map((f) => (
               <li key={f.title}>

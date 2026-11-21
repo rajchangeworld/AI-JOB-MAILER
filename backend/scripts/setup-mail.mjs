@@ -31,9 +31,9 @@ let originalBackup = null; // set once backend/.env has been changed — Ctrl+C 
 function finishCancelled() {
   if (originalBackup) {
     restoreBackup(ENV_PATH, originalBackup);
-    console.log('\nCtrl+C — backend/.env pehle jaisa restore kar diya (backup se). Kuch nahi badla.');
+    console.log('\nCtrl+C — backend/.env restored from the backup. Nothing changed.');
   } else {
-    console.log('\nCtrl+C — kuch save nahi hua.');
+    console.log('\nCtrl+C — nothing was saved.');
   }
   process.exit(130);
 }
@@ -105,16 +105,16 @@ const yes = async (q) => /^(y|yes|haan|ha|h)$/i.test((await askVisible(q)).trim(
 // ---------------------------------------------------------------- checks
 
 const PASSWORD_HELP = [
-  '✗ App Password 16 letters ka hota hai (beech ke spaces chal jayenge). Normal Gmail password yahan nahi chalega.',
-  '  Banane ke liye:',
-  '    1. Google Account → Security → 2-Step Verification ON karo',
-  `    2. ${APP_PASSWORD_URL} kholo → app name "AI Job Mailer" → Create`,
-  '    3. Jo 16 letters dikhen (jaise "abcd efgh ijkl mnop") wo yahan paste karo',
+  '✗ An App Password is 16 letters (spaces in between are fine). Your normal Gmail password will not work here.',
+  '  To create one:',
+  '    1. Google Account → Security → turn 2-Step Verification ON',
+  `    2. Open ${APP_PASSWORD_URL} → app name "AI Job Mailer" → Create`,
+  '    3. Paste the 16 letters it shows (like "abcd efgh ijkl mnop") here',
 ].join('\n');
 
 function checkUser(raw) {
   const v = normEmail(raw);
-  return isEmail(v) ? { ok: true, value: v } : { ok: false, help: '✗ Ye valid email address nahi lagta — jaise yourname@gmail.com' };
+  return isEmail(v) ? { ok: true, value: v } : { ok: false, help: '✗ That does not look like a valid email address — e.g. yourname@gmail.com' };
 }
 function checkPassword(raw) {
   const v = normalizeAppPassword(raw);
@@ -122,11 +122,11 @@ function checkPassword(raw) {
 }
 const checkTestTo = (smtpUser) => (raw) => {
   const v = normEmail(raw);
-  if (!isEmail(v)) return { ok: false, help: '✗ Ye valid email address nahi lagta' };
+  if (!isEmail(v)) return { ok: false, help: '✗ That does not look like a valid email address' };
   if (v === smtpUser) {
     return {
       ok: false,
-      help: '⚠ Test inbox aapke Gmail address (SMTP_USER) se ALAG hona chahiye — warna test emails sirf "Sent" me dikhenge, Inbox me nahi. Koi doosra email daalo.',
+      help: '⚠ The test inbox must be DIFFERENT from your Gmail address (SMTP_USER) — otherwise test emails only show up in "Sent", not in the Inbox. Use another email.',
     };
   }
   return { ok: true, value: v };
@@ -167,15 +167,15 @@ async function gmailLogin(user, pass) {
 
 async function main() {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    console.log('Ye script terminal me chalao (password chhupa ke type karne ke liye): npm run setup-mail --prefix backend');
+    console.log('Run this script in a terminal (so the password can be typed hidden): npm run setup-mail --prefix backend');
     process.exit(1);
   }
   if (!fs.existsSync(ENV_PATH)) {
-    console.log('backend/.env nahi mili — pehle backend/.env.example ko backend/.env me copy karke baaki settings bharo.');
+    console.log('backend/.env not found — first copy backend/.env.example to backend/.env and fill in the other settings.');
     process.exit(1);
   }
-  console.log('Gmail sending setup — values backend/.env me jayengi; screen par password nahi dikhega.');
-  console.log('SEND_MODE hamesha "test" likha jayega: saare emails aapke test inbox par jayenge, companies ko nahi.\n');
+  console.log('Gmail sending setup — values go into backend/.env; the password is never shown on screen.');
+  console.log('SEND_MODE is always written as "test": all emails go to your test inbox, not to companies.\n');
 
   const smtpUser = await askUntilValid(askVisible, 'Gmail address (SMTP_USER): ', checkUser);
   let smtpPass = await askUntilValid(askHidden, 'Gmail App Password (16 letters): ', checkPassword);
@@ -189,22 +189,22 @@ async function main() {
   console.log(`\nBackup: ${path.relative(path.resolve(BACKEND_DIR, '..'), first.backupPath)} (chmod 600)`);
   for (const l of first.lines) console.log(l);
 
-  console.log('\nApp ko kya dikhega (check-env):');
+  console.log('\nWhat the app will see (check-env):');
   const seen = appWillSee();
   for (const l of seen.lines) console.log(l);
-  if (!seen.ok) console.log('⚠ Upar wali ✗ line theek karo (shayad shell me same naam ka variable export hai).');
+  if (!seen.ok) console.log('⚠ Fix the ✗ line above (maybe your shell exports a variable with the same name).');
 
-  console.log('\nGmail login test (koi email nahi jayega)…');
+  console.log('\nGmail login test (no email is sent)…');
   let login = await gmailLogin(smtpUser, smtpPass);
   while (!login.ok) {
     console.log(`✗ ${login.text}`);
     if (login.kind === 'auth' || login.kind === 'need_app_password') {
-      if (!(await yes('App Password dobara daalna hai? (y/n): '))) break;
+      if (!(await yes('Enter the App Password again? (y/n): '))) break;
       smtpPass = await askUntilValid(askHidden, 'Gmail App Password (16 letters): ', checkPassword);
       const again = applyEnvUpdates({ envPath: ENV_PATH, updates: { SMTP_PASS: smtpPass } });
       fs.rmSync(again.backupPath, { force: true }); // keep only the backup of the ORIGINAL file
       console.log(again.lines.join('\n'));
-    } else if (!(await yes('Dobara try karein? (y/n): '))) {
+    } else if (!(await yes('Try again? (y/n): '))) {
       break;
     }
     console.log('Gmail login test…');
@@ -212,10 +212,10 @@ async function main() {
   }
 
   if (login.ok) console.log('Gmail login: OK ✓');
-  else console.log(`Settings save ho gayi, par Gmail login abhi fail hai — theek karke "npm run setup-mail --prefix backend" phir chalao. Original file: ${path.basename(originalBackup)}`);
+  else console.log(`Settings saved, but the Gmail login still fails — fix it and run "npm run setup-mail --prefix backend" again. Original file: ${path.basename(originalBackup)}`);
 
   console.log(
-    "\nAb backend restart karo: Ctrl+C, phir npm run backend — startup me 'Gmail sending: on (TEST → x***@...)' dikhna chahiye.",
+    "\nNow restart the backend: Ctrl+C, then npm run backend — the startup log should show 'Gmail sending: on (TEST → x***@...)'.",
   );
 }
 
@@ -224,7 +224,7 @@ main().catch((err) => {
   console.error(`✖ setup-mail: ${err?.code || err?.name || 'error'}`); // never err.message (could echo input)
   if (originalBackup) {
     restoreBackup(ENV_PATH, originalBackup);
-    console.error('backend/.env restore kar diya (backup se).');
+    console.error('backend/.env restored from the backup.');
   }
   process.exit(1);
 });

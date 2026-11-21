@@ -42,8 +42,8 @@ export default function ForgotPassword() {
             <Icon name="mail" size={22} />
           </span>
           <p>
-            If an account exists for <strong>{email.trim()}</strong>, we've sent a reset link. The link 30 min tak valid
-            hai.
+            If an account exists for <strong>{email.trim()}</strong>, we've sent a reset link. The link is valid for
+            30 minutes.
           </p>
           <p className="muted text-sm">Didn't get it? Check spam, or try again in a minute.</p>
           {sent.devResetUrl && (

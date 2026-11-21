@@ -47,12 +47,12 @@ export const ROLE_ALIASES = {
 // Approving a draft puts it straight into the queue. Nothing is sent without approval.
 export const STATUS = {
   pending: { label: 'Pending', tone: 'muted' },
-  finding: { label: 'Email dhoond raha', tone: 'info', spin: true },
-  not_found: { label: 'Email nahi mila', tone: 'warning' },
+  finding: { label: 'Finding email', tone: 'info', spin: true },
+  not_found: { label: 'Email not found', tone: 'warning' },
   drafting: { label: 'Drafting', tone: 'info', spin: true },
   drafted: { label: 'Draft ready', tone: 'accent' },
   queued: { label: 'Queue me', tone: 'accent-outline', icon: 'clock' },
-  sending: { label: 'Bhej raha', tone: 'info', spin: true },
+  sending: { label: 'Sending', tone: 'info', spin: true },
   sent: { label: 'Sent', tone: 'success' },
   failed: { label: 'Failed', tone: 'error' },
   skipped: { label: 'Skipped', tone: 'outline' },
@@ -73,7 +73,7 @@ export const JOB_FILTERS = [
   { key: 'drafted', label: 'Draft ready', match: (j) => j.status === 'drafted' },
   { key: 'queued', label: 'Queued', match: (j) => j.status === 'queued' || j.status === 'sending' },
   { key: 'sent', label: 'Sent', match: (j) => j.status === 'sent' },
-  { key: 'not_found', label: 'Email nahi mila', match: (j) => j.status === 'not_found' },
+  { key: 'not_found', label: 'Email not found', match: (j) => j.status === 'not_found' },
   { key: 'failed', label: 'Failed', match: (j) => j.status === 'failed' },
   { key: 'skipped', label: 'Skipped', match: (j) => j.status === 'skipped' },
   { key: 'replied', label: 'Replied', match: (j) => j.hasReply },
@@ -107,7 +107,7 @@ export const REPLY_FILTERS = [
 export const CONFIDENCE = {
   high: { label: 'High', tone: 'success' },
   medium: { label: 'Medium', tone: 'accent' },
-  low: { label: 'Low · check karo', tone: 'warning' },
+  low: { label: 'Low · double-check', tone: 'warning' },
 };
 
 export const EMAIL_RE = /^[^\s@,;|<>"]+@[^\s@,;|<>"]+\.[a-z]{2,}$/i;

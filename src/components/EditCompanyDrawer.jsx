@@ -21,7 +21,7 @@ export default function EditCompanyDrawer({ job, focusField, onClose, onSaved })
     () => ({
       company: job.company,
       email: job.email || '',
-      role: JOB_ROLE_LABEL[job.role] ? job.role : '', // old 'auto' rows → "Role chuno"
+      role: JOB_ROLE_LABEL[job.role] ? job.role : '', // old 'auto' rows → "Choose a role"
       about: job.about || '',
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -34,7 +34,7 @@ export default function EditCompanyDrawer({ job, focusField, onClose, onSaved })
 
   const locked = isLocked(job);
 
-  // "Email daalo" opens the drawer straight on the email field (after the drawer focuses itself)
+  // "Add email" opens the drawer straight on the email field (after the drawer focuses itself)
   useEffect(() => {
     if (!focusField) return undefined;
     const t = setTimeout(() => document.getElementById(`edit-${focusField}`)?.focus(), 60);
@@ -53,10 +53,10 @@ export default function EditCompanyDrawer({ job, focusField, onClose, onSaved })
     if (saving) return;
     if (dirty && !locked) {
       const ok = await confirm({
-        title: 'Changes save nahi hue',
-        message: 'Bina save kiye band karein? Jo badla hai wo chala jayega.',
+        title: 'Unsaved changes',
+        message: 'Close without saving? Your changes will be lost.',
         confirmLabel: 'Discard',
-        cancelLabel: 'Wapas jao',
+        cancelLabel: 'Go back',
         tone: 'danger',
       });
       if (!ok) return;
@@ -81,13 +81,13 @@ export default function EditCompanyDrawer({ job, focusField, onClose, onSaved })
     try {
       const { job: updated } = await api.updateJob(job.id, data);
       onSaved(updated);
-      const moved = updated.status !== job.status ? ` — ab ${STATUS[updated.status]?.label || updated.status}` : '';
-      toast.success(`${updated.company} save ho gayi${moved}`);
+      const moved = updated.status !== job.status ? ` — now ${STATUS[updated.status]?.label || updated.status}` : '';
+      toast.success(`${updated.company} saved${moved}`);
       onClose();
     } catch (err) {
       if (err.status === 400 && Object.keys(err.fieldErrors).length) setErrors(err.fieldErrors);
       else if (err.status === 409) setConflict(err.message);
-      else toast.error(err.message || 'Save nahi hua');
+      else toast.error(err.message || 'Could not save');
       setSaving(false);
     }
   };
@@ -114,7 +114,7 @@ export default function EditCompanyDrawer({ job, focusField, onClose, onSaved })
             <div className="notice notice--warning" role="status">
               <Icon name="lock" />
               <span>
-                <strong>{STATUS[job.status]?.label}</strong> — ye company ab edit nahi ho sakti.
+                <strong>{STATUS[job.status]?.label}</strong> — this company can no longer be edited.
               </span>
             </div>
           )}
@@ -138,7 +138,7 @@ export default function EditCompanyDrawer({ job, focusField, onClose, onSaved })
             <div className="notice notice--info">
               <Icon name="info" />
               <span>
-                Email add karte hi ye company wapas <strong>Pending</strong> me chali jayegi aur AI draft banayega.
+                Once you add an email, this company goes back to <strong>Pending</strong> and AI writes the draft.
               </span>
             </div>
           )}

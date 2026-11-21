@@ -21,14 +21,14 @@ export class TavilyError extends Error {
 }
 export class TavilyAuthError extends TavilyError {
   constructor() {
-    super('TAVILY_API_KEY galat hai', 'AUTH');
+    super('TAVILY_API_KEY is wrong', 'AUTH');
     this.name = 'TavilyAuthError';
   }
 }
 /** Out of credits / plan or pay-as-you-go limit. `resetAt` = 1st of next month. */
 export class TavilyLimitError extends TavilyError {
   constructor(resetAt = firstOfNextMonth()) {
-    super('Tavily ki is mahine ki free limit poori', 'LIMIT');
+    super('Tavily monthly free limit used up', 'LIMIT');
     this.name = 'TavilyLimitError';
     this.resetAt = resetAt;
   }
@@ -78,7 +78,7 @@ async function post(path, body, { kind, estimate }) {
         await deps.sleep(1500);
         continue;
       }
-      throw new TavilyError(timeout ? 'Tavily ne 20 sec me jawab nahi diya' : 'Tavily tak pahunch nahi paaye (network)', 'NETWORK');
+      throw new TavilyError(timeout ? 'Tavily did not answer within 20 sec' : 'Could not reach Tavily (network)', 'NETWORK');
     } finally {
       clearTimeout(timer);
     }
@@ -100,11 +100,11 @@ async function post(path, body, { kind, estimate }) {
       await deps.sleep(Number.isFinite(wait) && wait > 0 ? Math.min(wait, 30) * 1000 : 2000);
       continue;
     }
-    if (res.status === 429 || res.status === 434) throw new TavilyError('Tavily abhi busy hai — thodi der baad try karo', 'RATE_LIMIT');
-    if (res.status >= 500) throw new TavilyError('Tavily abhi down hai — thodi der baad try karo', 'UPSTREAM');
-    throw new TavilyError(`Tavily ne request reject ki (${res.status}): ${detail(json).slice(0, 120)}`, 'BAD_REQUEST');
+    if (res.status === 429 || res.status === 434) throw new TavilyError('Tavily is busy right now — try again in a bit', 'RATE_LIMIT');
+    if (res.status >= 500) throw new TavilyError('Tavily is down right now — try again in a bit', 'UPSTREAM');
+    throw new TavilyError(`Tavily rejected the request (${res.status}): ${detail(json).slice(0, 120)}`, 'BAD_REQUEST');
   }
-  throw new TavilyError('Tavily request fail hui', 'UNKNOWN'); // not reached
+  throw new TavilyError('Tavily request failed', 'UNKNOWN'); // not reached
 }
 
 /**

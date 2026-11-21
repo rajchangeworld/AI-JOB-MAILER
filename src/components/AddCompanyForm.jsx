@@ -64,7 +64,7 @@ export default function AddCompanyForm({ onAdded }) {
       };
       const { created, jobs, skipped } = await api.createJobs([row]);
       if (created) {
-        toast.success(`${jobs[0].company} add ho gayi`);
+        toast.success(`${jobs[0].company} added`);
         setForm((f) => ({ ...EMPTY_COMPANY, role: f.role })); // keep the role for the next one
         setExisting(null);
         companyRef.current?.focus();
@@ -73,10 +73,10 @@ export default function AddCompanyForm({ onAdded }) {
       }
       const s = skipped[0];
       if (s?.result === 'already_added') setExisting(s);
-      else setErrors({ [s?.field || 'company']: s?.message || 'Add nahi ho payi' });
+      else setErrors({ [s?.field || 'company']: s?.message || 'Could not add' });
     } catch (err) {
       if (err.status === 400 && Object.keys(err.fieldErrors).length) setErrors(err.fieldErrors);
-      else toast.error(err.message || 'Add nahi ho payi');
+      else toast.error(err.message || 'Could not add');
     } finally {
       setSaving(false);
     }
@@ -99,7 +99,7 @@ export default function AddCompanyForm({ onAdded }) {
             <Icon name="alert" />
             <span>
               <strong>{alreadyAddedText(existing)}</strong>
-              {matchOf(existing) && ` · ${matchOf(existing)}`}. Ek company ko ek hi email jaata hai.
+              {matchOf(existing) && ` · ${matchOf(existing)}`}. Each company gets only one email.
             </span>
           </div>
         )}

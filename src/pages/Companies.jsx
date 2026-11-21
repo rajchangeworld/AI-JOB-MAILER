@@ -13,12 +13,12 @@ const STAT_CARDS = [
   { key: 'pending', label: 'Pending', filter: 'pending', color: 'var(--muted)' },
   { key: 'drafted', label: 'Draft ready', filter: 'drafted', color: 'var(--accent)' },
   { key: 'queued', label: 'Queued', filter: 'queued', color: 'var(--info)' },
-  { key: 'not_found', label: 'Email nahi mila', filter: 'not_found', color: 'var(--warning)' },
+  { key: 'not_found', label: 'Email not found', filter: 'not_found', color: 'var(--warning)' },
   { key: 'sentLive', label: 'Sent', filter: 'sent', color: 'var(--success)' }, // real sends only
 ];
 
 const TABS = [
-  { key: 'single', label: 'Ek company' },
+  { key: 'single', label: 'One company' },
   { key: 'bulk', label: 'Bulk add' },
 ];
 
@@ -60,7 +60,7 @@ export default function Companies() {
             type="button"
             className={`stat-card ${filter === card.filter && card.filter !== 'all' ? 'is-active' : ''}`}
             aria-pressed={filter === card.filter}
-            title={`List me ${card.label.toLowerCase()} dikhao`}
+            title={`Show ${card.label.toLowerCase()} in the list`}
             onClick={() => setFilter(filter === card.filter ? 'all' : card.filter)}
           >
             <span className="stat-card__label">
@@ -79,9 +79,9 @@ export default function Companies() {
         <div className="add-card__head">
           <div>
             <h2 className="card__title" id="add-title">
-              Companies add karo
+              Add companies
             </h2>
-            <p className="card__desc">Nayi companies list ke neeche judti hain. Role har company ke liye zaroori hai.</p>
+            <p className="card__desc">New companies are added at the bottom of the list. Every company needs a role.</p>
           </div>
           <div className="seg" role="tablist" aria-label="Add mode">
             {TABS.map((t) => (

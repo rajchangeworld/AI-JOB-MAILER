@@ -10,9 +10,9 @@ import * as sender from '../services/sendWorker.js';
 const MAX_ROWS = 500;
 
 const LOCKED_REASON = {
-  queued: 'email queue me hai',
-  sending: 'email abhi bheja ja raha hai',
-  sent: 'email ja chuka hai',
+  queued: 'the email is queued',
+  sending: 'the email is being sent right now',
+  sent: 'the email has already been sent',
 };
 
 /** Only strings and numbers count as text — objects/arrays in the body become '' */
@@ -20,7 +20,7 @@ const text = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v) 
 const oneLine = (v) => text(v).replace(/\s+/g, ' ').trim();
 const isObjectId = (id) => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id);
 
-const roleError = (input) => (input ? `Role zaroori hai — "${input}" samajh nahi aaya` : 'Role zaroori hai');
+const roleError = (input) => (input ? `Role is required — could not understand "${input}"` : 'Role is required');
 const tooLong = (label, max) => `${label} max ${max} characters`;
 
 // ---------------------------------------------------------------- rows + duplicate checks
@@ -48,18 +48,18 @@ function parseRow(raw) {
     domain: emailOk ? emailDomain(email) : '',
   };
 
-  if (!emailOk) row.error = { field: 'email', message: 'Email galat hai' };
+  if (!emailOk) row.error = { field: 'email', message: 'Invalid email' };
   else if (!company) {
     row.error = {
       field: 'company',
-      message: email ? 'Personal email hai — company ka naam bhi likho' : 'Company name zaroori hai',
+      message: email ? 'This is a personal email — add the company name too' : 'Company name is required',
     };
   } else if (company.length > JOB_LIMITS.company) {
     row.error = { field: 'company', message: tooLong('Company name', JOB_LIMITS.company) };
-  } else if (!row.companyKey) row.error = { field: 'company', message: 'Company name sahi nahi lag raha' };
+  } else if (!row.companyKey) row.error = { field: 'company', message: 'Company name does not look right' };
   else if (!row.role) row.lateError = { field: 'role', message: roleError(roleInput) };
   else if (about.length > JOB_LIMITS.about) {
-    row.lateError = { field: 'about', message: tooLong('"Company ke baare me"', JOB_LIMITS.about) };
+    row.lateError = { field: 'about', message: tooLong('"About the company"', JOB_LIMITS.about) };
   }
   return row;
 }
@@ -101,14 +101,14 @@ async function savedIndex(userId, excludeId) {
 const via = ({ by, value }) => (by === 'email' ? ' (same email)' : by === 'domain' ? ` (@${value})` : '');
 
 function alreadyAddedMessage(hit) {
-  return `Pehle se list me hai — ${hit.item.company}${via(hit)}`;
+  return `Already in the list — ${hit.item.company}${via(hit)}`;
 }
 
 function duplicateMessage(hit) {
   const n = hit.item.index + 1;
-  if (hit.by === 'email') return `Duplicate — row ${n} me yahi email hai`;
-  if (hit.by === 'domain') return `Duplicate — row ${n} (${hit.item.company}) me bhi @${hit.value} hai`;
-  return `Duplicate — row ${n} me "${hit.item.company}" pehle se hai`;
+  if (hit.by === 'email') return `Duplicate — row ${n} has the same email`;
+  if (hit.by === 'domain') return `Duplicate — row ${n} (${hit.item.company}) also uses @${hit.value}`;
+  return `Duplicate — "${hit.item.company}" is already in row ${n}`;
 }
 
 /**
@@ -159,7 +159,7 @@ async function classify(userId, rows) {
     summary.new++;
     if (row.email) summary.withEmail++;
     else summary.withoutEmail++;
-    return { ...out, result: 'new', message: row.email ? 'Email diya hai' : 'AI email dhoondega' };
+    return { ...out, result: 'new', message: row.email ? 'Email given' : 'AI will find the email' };
   });
 
   return { results, summary, fresh };
@@ -169,9 +169,9 @@ function readRows(body, { allowEmpty = false } = {}) {
   const rows = body?.rows;
   if (!Array.isArray(rows)) throw ApiError.badRequest('Send { rows: [{ company, email, role, about }] }');
   if (rows.length > MAX_ROWS) {
-    throw ApiError.badRequest(`Ek baar me max ${MAX_ROWS} companies — list ko chhote parts me add karo`);
+    throw ApiError.badRequest(`Max ${MAX_ROWS} companies at a time — add the list in smaller parts`);
   }
-  if (!allowEmpty && !rows.length) throw ApiError.badRequest('Koi company nahi bheji');
+  if (!allowEmpty && !rows.length) throw ApiError.badRequest('No companies were sent');
   return rows;
 }
 
@@ -186,17 +186,17 @@ const isDuplicateKeyError = (err) =>
 async function findOwnJob(req) {
   const { id } = req.params;
   const job = isObjectId(id) ? await Job.findOne({ _id: id, user: req.user._id }) : null;
-  if (!job) throw ApiError.notFound('Ye company list me nahi mili — page refresh karo');
+  if (!job) throw ApiError.notFound('This company is not in the list — refresh the page');
   return job;
 }
 
 function assertUnlocked(job, verb) {
   if (LOCKED_STATUSES.includes(job.status)) {
-    throw ApiError.conflict(`${job.company}: ${LOCKED_REASON[job.status]} — isliye ${verb} nahi kar sakte`);
+    throw ApiError.conflict(`${job.company}: ${LOCKED_REASON[job.status]} — cannot ${verb} it`);
   }
 }
 
-const STATUS_CHANGED = 'Is company ka status abhi badla hai — page refresh karke dobara try karo';
+const STATUS_CHANGED = 'The status of this company just changed — refresh the page and try again';
 
 // ---------------------------------------------------------------- handlers
 
@@ -245,7 +245,7 @@ export async function bulkCreate(req, res) {
     if (withEmail.length) await enqueue(userId, withEmail);
     if (withoutEmail.length) await enqueueFind(userId, withoutEmail);
   } catch (err) {
-    console.error(`✖ could not queue AI work: ${err.message}`); // rows stay 'pending'; "Dobara try karo" works
+    console.error(`✖ could not queue AI work: ${err.message}`); // rows stay 'pending'; "Try again" works
   }
 
   const jobs = docs.length
@@ -265,7 +265,7 @@ export async function bulkCreate(req, res) {
     }));
   fresh.forEach(({ index, row }, i) => {
     if (!savedIds.has(String(docs[i]._id))) {
-      skipped.push({ index, company: row.company, result: 'already_added', message: 'Pehle se list me hai' });
+      skipped.push({ index, company: row.company, result: 'already_added', message: 'Already in the list' });
     }
   });
   skipped.sort((a, b) => a.index - b.index);
@@ -367,14 +367,14 @@ export async function reorderJobs(req, res) {
   const userId = req.user._id;
   const ids = req.body?.ids;
   if (!Array.isArray(ids) || !ids.length) throw ApiError.badRequest('Send { ids: [jobId, …] } in the new order');
-  if (!ids.every(isObjectId)) throw ApiError.badRequest('ids me koi galat id hai');
-  if (new Set(ids).size !== ids.length) throw ApiError.badRequest('ids me ek hi row do baar hai');
+  if (!ids.every(isObjectId)) throw ApiError.badRequest('ids contains an invalid id');
+  if (new Set(ids).size !== ids.length) throw ApiError.badRequest('ids contains the same row twice');
 
   const all = await Job.find({ user: userId }).select('company status order').sort({ order: 1, _id: 1 }).lean();
   const byId = new Map(all.map((j) => [String(j._id), j]));
-  if (ids.some((id) => !byId.has(id))) throw ApiError.notFound('Kuch rows list me nahi mili — page refresh karo');
+  if (ids.some((id) => !byId.has(id))) throw ApiError.notFound('Some rows are not in the list — refresh the page');
   const locked = ids.map((id) => byId.get(id)).find((j) => LOCKED_STATUSES.includes(j.status));
-  if (locked) throw ApiError.conflict(`${locked.company}: ${LOCKED_REASON[locked.status]} — isliye move nahi hogi`);
+  if (locked) throw ApiError.conflict(`${locked.company}: ${LOCKED_REASON[locked.status]} — it cannot be moved`);
 
   // Number every row 1..N as it is now, then hand the listed rows' positions out in the new sequence
   const position = new Map(all.map((j, i) => [String(j._id), i + 1]));
@@ -414,14 +414,14 @@ export async function updateJob(req, res) {
 
   if (has('company')) {
     const company = oneLine(body.company);
-    if (!company) errors.company = 'Company name zaroori hai';
+    if (!company) errors.company = 'Company name is required';
     else if (company.length > JOB_LIMITS.company) errors.company = tooLong('Company name', JOB_LIMITS.company);
-    else if (!normalizeCompany(company)) errors.company = 'Company name sahi nahi lag raha';
+    else if (!normalizeCompany(company)) errors.company = 'Company name does not look right';
     else updates.company = company;
   }
   if (has('email')) {
     const email = normalizeEmail(text(body.email));
-    if (email && !isEmail(email)) errors.email = 'Email galat hai';
+    if (email && !isEmail(email)) errors.email = 'Invalid email';
     else updates.email = email;
   }
   if (has('role')) {
@@ -432,7 +432,7 @@ export async function updateJob(req, res) {
   }
   if (has('about')) {
     const about = text(body.about).trim();
-    if (about.length > JOB_LIMITS.about) errors.about = tooLong('"Company ke baare me"', JOB_LIMITS.about);
+    if (about.length > JOB_LIMITS.about) errors.about = tooLong('"About the company"', JOB_LIMITS.about);
     else updates.about = about;
   }
   if (has('subject')) {
@@ -458,7 +458,7 @@ export async function updateJob(req, res) {
     const hit = (await savedIndex(req.user._id, job._id)).match(row);
     if (hit) {
       throw ApiError.conflict(
-        `${hit.item.company} pehle se list me hai${via(hit)} — ek company ko ek hi email jayega`
+        `${hit.item.company} is already in the list${via(hit)} — each company gets only one email`
       );
     }
   }
@@ -508,7 +508,7 @@ export async function updateJob(req, res) {
       { returnDocument: 'after', runValidators: true }
     );
   } catch (err) {
-    if (err?.code === 11000) throw ApiError.conflict('Ye company pehle se list me hai — ek company ko ek hi email jayega');
+    if (err?.code === 11000) throw ApiError.conflict('This company is already in the list — each company gets only one email');
     throw err;
   }
   if (!updated) throw ApiError.conflict(STATUS_CHANGED);
@@ -545,20 +545,20 @@ export async function processJobs(req, res) {
 }
 
 const FIND_BLOCKED = {
-  finding: 'AI abhi isi ka email dhoond raha hai — thodi der ruko',
-  drafting: 'Email pehle se hai — AI draft bana raha hai',
-  drafted: 'Email pehle se hai',
-  queued: 'Email queue me hai',
-  sending: 'Email abhi bheja ja raha hai',
-  sent: 'Email ja chuka hai',
-  skipped: 'Ye row skip ho chuki hai — email khud daalo (Edit)',
+  finding: 'AI is finding this email right now — wait a moment',
+  drafting: 'Email already set — AI is writing the draft',
+  drafted: 'Email already set',
+  queued: 'Email is queued',
+  sending: 'Email is being sent right now',
+  sent: 'Email already sent',
+  skipped: 'This row was skipped — add the email yourself (Edit)',
 };
 
 /** POST /api/jobs/:id/find 🔒 → { job, message? }. Search again, for 'not_found' rows or 'pending' rows without email. */
 export async function findAgain(req, res) {
   const job = await findOwnJob(req);
   const allowed = job.status === 'not_found' || (job.status === 'pending' && !job.email);
-  if (!allowed) throw ApiError.conflict(job.email && job.status === 'pending' ? 'Email pehle se hai' : FIND_BLOCKED[job.status] || 'Is status me email dhoondna nahi hota');
+  if (!allowed) throw ApiError.conflict(job.email && job.status === 'pending' ? 'Email already set' : FIND_BLOCKED[job.status] || 'Cannot find an email in this status');
   if (job.status === 'not_found') {
     const r = await Job.updateOne({ _id: job._id, user: req.user._id, status: 'not_found' }, { $set: { status: 'pending', error: '' } });
     if (!r.modifiedCount) throw ApiError.conflict(STATUS_CHANGED);
@@ -569,20 +569,20 @@ export async function findAgain(req, res) {
 }
 
 const REGEN_BLOCKED = {
-  drafting: 'AI abhi isi ka draft bana raha hai — thodi der ruko',
-  queued: 'Email queue me hai — regenerate nahi kar sakte',
-  sending: 'Email abhi bheja ja raha hai — regenerate nahi kar sakte',
-  sent: 'Email ja chuka hai — regenerate nahi kar sakte',
-  skipped: 'Ye row skip ho chuki hai — regenerate nahi kar sakte',
+  drafting: 'AI is writing this draft right now — wait a moment',
+  queued: 'Email is queued — cannot regenerate',
+  sending: 'Email is being sent right now — cannot regenerate',
+  sent: 'Email already sent — cannot regenerate',
+  skipped: 'This row was skipped — cannot regenerate',
 };
 
 /** POST /api/jobs/:id/regenerate 🔒 → { job }. Drafts now (waits for the AI), for pending-with-email / drafted rows. */
 export async function regenerateDraft(req, res) {
   const job = await findOwnJob(req);
   if (!['pending', 'drafted'].includes(job.status)) {
-    throw ApiError.conflict(REGEN_BLOCKED[job.status] || 'Is status me regenerate nahi hota');
+    throw ApiError.conflict(REGEN_BLOCKED[job.status] || 'Cannot regenerate in this status');
   }
-  if (!job.email && job.status === 'pending') throw ApiError.conflict('Pehle email add karo — bina email ke draft nahi banta');
+  if (!job.email && job.status === 'pending') throw ApiError.conflict('Add an email first — a draft needs an email');
   const updated = await draftNow(job);
   res.json({ job: updated.toPublic() });
 }

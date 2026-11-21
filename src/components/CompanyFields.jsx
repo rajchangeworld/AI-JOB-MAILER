@@ -9,10 +9,10 @@ export const EMPTY_COMPANY = { company: '', role: '', email: '', about: '' };
 export function validateCompany(form) {
   const errors = {};
   const company = form.company.trim();
-  if (!company) errors.company = 'Company name zaroori hai';
+  if (!company) errors.company = 'Company name is required';
   else if (company.length > COMPANY_MAX) errors.company = `Max ${COMPANY_MAX} characters`;
-  if (!form.role) errors.role = 'Role zaroori hai';
-  if (form.email.trim() && !isEmail(form.email)) errors.email = 'Email galat hai';
+  if (!form.role) errors.role = 'Role is required';
+  if (form.email.trim() && !isEmail(form.email)) errors.email = 'Invalid email';
   if (form.about.trim().length > ABOUT_MAX) errors.about = `Max ${ABOUT_MAX} characters`;
   return errors;
 }
@@ -41,7 +41,7 @@ function Field({ id, label, req, hint, error, className = '', children }) {
 }
 
 /**
- * Company name*, Role*, Email, "Company ke baare me".
+ * Company name*, Role*, Email, "About the company".
  * Used by the "Ek company" form and the edit drawer. `onChange(key, value)`.
  */
 export default function CompanyFields({ idPrefix, form, errors = {}, onChange, disabled, companyRef, className }) {
@@ -71,7 +71,7 @@ export default function CompanyFields({ idPrefix, form, errors = {}, onChange, d
       <Field id={id('role')} label="Role" req error={errors.role}>
         <select className={`select ${form.role ? '' : 'is-placeholder'}`} {...bind('role')}>
           <option value="" disabled>
-            Role chuno
+            Choose a role
           </option>
           {JOB_ROLES.map((r) => (
             <option key={r.value} value={r.value}>
@@ -81,7 +81,7 @@ export default function CompanyFields({ idPrefix, form, errors = {}, onChange, d
         </select>
       </Field>
 
-      <Field id={id('email')} label="Email" hint="Optional — khaali chhodo to AI dhoondega" error={errors.email}>
+      <Field id={id('email')} label="Email" hint="Optional — leave empty and AI will find it" error={errors.email}>
         <input
           type="email"
           inputMode="email"
@@ -96,8 +96,8 @@ export default function CompanyFields({ idPrefix, form, errors = {}, onChange, d
       <Field
         id={id('about')}
         className="span-2"
-        label="Company ke baare me"
-        hint="Optional · e.g. food delivery app — draft me use hoga"
+        label="About the company"
+        hint="Optional · e.g. food delivery app — used in the draft"
         error={errors.about}
       >
         <textarea className="textarea" rows={3} maxLength={ABOUT_MAX} {...bind('about')} />

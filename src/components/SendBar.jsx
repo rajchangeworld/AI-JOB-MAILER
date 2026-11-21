@@ -37,7 +37,7 @@ export default function SendBar() {
       await Promise.all([refreshQueue(), refreshJobs()]);
       done?.(r);
     } catch (e) {
-      toast.error(e.message || 'Kuch gadbad hui');
+      toast.error(e.message || 'Something went wrong');
     } finally {
       setBusy(null);
     }
@@ -45,12 +45,12 @@ export default function SendBar() {
 
   const resetTests = async () => {
     const ok = await confirm({
-      title: `${plural(testSent, 'test send')} reset karein?`,
-      message: 'TEST mode me bheji gayi rows wapas "Draft ready" ho jayengi. Live (real) sends ko kuch nahi hoga.',
+      title: `Reset ${plural(testSent, 'test send')}?`,
+      message: 'Rows sent in TEST mode go back to "Draft ready". Live (real) sends are not touched.',
       confirmLabel: 'Reset',
       icon: 'clock',
     });
-    if (ok) act('reset', () => api.resetTestSends(), (r) => toast.success(`${plural(r.reset, 'row')} wapas Draft ready`));
+    if (ok) act('reset', () => api.resetTestSends(), (r) => toast.success(`${plural(r.reset, 'row')} back to Draft ready`));
   };
 
   const pr = pausedText(queue);
@@ -59,7 +59,7 @@ export default function SendBar() {
       <div className="send-bar__row">
         <span className={`mode-badge ${live ? 'mode-badge--live' : 'mode-badge--test'}`} role="status">
           <span className="dot" />
-          {live ? 'LIVE — emails companies ko ja rahe hain' : `TEST mode — emails ${queue.testTo || 'SEND_TEST_TO'} par aa rahe hain`}
+          {live ? 'LIVE — emails are going to companies' : `TEST mode — emails are going to ${queue.testTo || 'SEND_TEST_TO'}`}
         </span>
 
         <div className="send-bar__status">
@@ -76,17 +76,17 @@ export default function SendBar() {
           ) : active ? (
             <span className="send-bar__progress">
               <Spinner /> Sent {queue.batchSent}/{queue.batchTotal}
-              {queue.sending ? ' · abhi bhej raha' : queue.nextSendAt && (
+              {queue.sending ? ' · sending now' : queue.nextSendAt && (
                 <>
-                  {' '}· agla <Countdown target={queue.nextSendAt} doneText="abhi" /> me
+                  {' '}· next in <Countdown target={queue.nextSendAt} doneText="now" />
                 </>
               )}
-              {queue.etaFinish && ` · khatam ~${untilText(queue.etaFinish)}`}
-              {queue.queued > queue.remainingToday && ` · ${queue.queued - queue.remainingToday} kal (daily limit)`}
+              {queue.etaFinish && ` · ETA ~${untilText(queue.etaFinish)}`}
+              {queue.queued > queue.remainingToday && ` · ${queue.queued - queue.remainingToday} tomorrow (daily limit)`}
             </span>
           ) : (
             <span className="faint">
-              Aaj {queue.sentLast24h}/{queue.dailyLimit} gaye · har {gapText(queue)} me ek email
+              Today {queue.sentLast24h}/{queue.dailyLimit} sent · one email every {gapText(queue)}
             </span>
           )}
         </div>
@@ -101,7 +101,7 @@ export default function SendBar() {
             <button
               type="button"
               className="btn btn--sm btn--primary"
-              onClick={() => act('resume', () => api.resumeQueue(), () => toast.success('Queue phir chal raha hai'))}
+              onClick={() => act('resume', () => api.resumeQueue(), () => toast.success('Queue resumed'))}
               disabled={Boolean(busy)}
             >
               {busy === 'resume' && <Spinner />} Resume
@@ -117,7 +117,7 @@ export default function SendBar() {
             className={`btn ${live ? 'btn--danger-solid' : 'btn--primary'}`}
             onClick={() => setDialog(true)}
             disabled={!drafted || !queue.sendingEnabled}
-            title={!queue.sendingEnabled ? 'Gmail sending OFF hai' : !drafted ? 'Koi "Draft ready" row nahi hai' : ''}
+            title={!queue.sendingEnabled ? 'Gmail sending is OFF' : !drafted ? 'No "Draft ready" rows' : ''}
           >
             <span aria-hidden="true">✉</span> Send all drafts ({drafted})
           </button>
@@ -128,7 +128,7 @@ export default function SendBar() {
         <div className="send-bar__notes">
           {!queue.hasResume && (
             <span className="send-bar__warn">
-              <Icon name="alert" size={13} /> Resume nahi hai — Profile me upload karo, uske bina email nahi jayega
+              <Icon name="alert" size={13} /> No resume — upload one in Profile; emails cannot go without it
             </span>
           )}
           {replyRoutingText(queue) && (
@@ -146,7 +146,7 @@ export default function SendBar() {
           onSent={async (r) => {
             setDialog(false);
             await Promise.all([refreshQueue(), refreshJobs()]);
-            toast.success(r.queued ? `${plural(r.queued, 'email')} queue me — pehla abhi ja raha hai` : 'Koi email queue nahi hua');
+            toast.success(r.queued ? `${plural(r.queued, 'email')} queued — the first one is going now` : 'No emails were queued');
           }}
         />
       )}
@@ -169,7 +169,7 @@ function SendDialog({ live, onClose, onSent }) {
     api
       .sendPreview(includeLow)
       .then((p) => alive && setPreview(p))
-      .catch((e) => alive && setError(e.message || 'Preview nahi mila'));
+      .catch((e) => alive && setError(e.message || 'Could not load the preview'));
     return () => {
       alive = false;
     };
@@ -190,7 +190,7 @@ function SendDialog({ live, onClose, onSent }) {
     try {
       onSent(await api.startSending({ includeLow }));
     } catch (e) {
-      setError(e.message || 'Send shuru nahi hua');
+      setError(e.message || 'Could not start sending');
       setSending(false);
     }
   };
@@ -205,14 +205,20 @@ function SendDialog({ live, onClose, onSent }) {
         </div>
         <div className="modal__content">
           <h2 className="modal__title" id="send-title">
-            {preview ? `${plural(n, 'email')} bhejein?` : 'Check kar rahe hain…'}
+            {preview ? `Send ${plural(n, 'email')}?` : 'Checking…'}
           </h2>
           {preview && (
             <>
               <p className="modal__message">
-                {n} emails upar se neeche jayenge, har {gap} me ek
-                {n > 1 && ` (~${humanizeMinutes(Math.max(1, preview.etaMinutes))})`}. Aaj bache: {preview.remainingToday}.
-                {live ? ' Ye REAL emails companies ko jayenge.' : ` TEST mode: sab ${preview.testTo} par jayenge.`}
+                {n === 1
+                  ? 'It goes out right away.'
+                  : `${n} emails go out top to bottom, one every ${gap} (~${humanizeMinutes(Math.max(1, preview.etaMinutes))}).`}{' '}
+                Left today: {preview.remainingToday}.
+                {live
+                  ? n === 1
+                    ? ' This is a REAL email to the company.'
+                    : ' These are REAL emails to companies.'
+                  : ` TEST mode: ${n === 1 ? 'it goes' : 'all of them go'} to ${preview.testTo}.`}
               </p>
               {preview.lowConfidence > 0 && (
                 <label className="check-row send-dialog__low">
@@ -222,7 +228,7 @@ function SendDialog({ live, onClose, onSent }) {
                     checked={includeLow}
                     onChange={(e) => setIncludeLow(e.target.checked)}
                   />
-                  Low confidence wale bhi bhejo ({preview.lowConfidence})
+                  Also send low-confidence ones ({preview.lowConfidence})
                 </label>
               )}
               {preview.warnings.length > 0 && (

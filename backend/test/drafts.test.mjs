@@ -115,7 +115,7 @@ console.log('── groq.chatJSON');
   check((await groq.chatJSON({ system: 's', user: 'u' }).catch((x) => x)) instanceof groq.AiLimitError, '429 with 0 requests left today → daily limit');
   reset(res(401, { error: { message: 'Invalid API Key' } }));
   const a = await groq.chatJSON({ system: 's', user: 'u' }).catch((x) => x);
-  check(a instanceof groq.AiAuthError && a.message === 'GROQ_API_KEY galat hai', '401 → "GROQ_API_KEY galat hai"');
+  check(a instanceof groq.AiAuthError && a.message === 'GROQ_API_KEY is wrong', '401 → "GROQ_API_KEY is wrong"');
   reset(res(404, { error: { message: 'The model does not exist', code: 'model_not_found' } }));
   const m = await groq.chatJSON({ system: 's', user: 'u', model: 'nope-model' }).catch((x) => x);
   check(m.code === 'MODEL' && m.message.includes('nope-model'), 'unknown model → error with the model name');
@@ -127,7 +127,7 @@ console.log('── groq.chatJSON');
   reset(res(400, { error: { message: 'Failed to generate JSON.', code: 'json_validate_failed', failed_generation: '{' } }), ok({ ok: 1 }));
   check((await groq.chatJSON({ system: 's', user: 'u' })).data.ok === 1 && calls.length === 2, '400 json_validate_failed → one retry');
   reset(res(503, 'x'), res(503, 'x'), res(503, 'x'));
-  check((await groq.chatJSON({ system: 's', user: 'u' }).catch((x) => x)).code === 'UPSTREAM', '5xx ×3 → "Groq abhi down hai"');
+  check((await groq.chatJSON({ system: 's', user: 'u' }).catch((x) => x)).code === 'UPSTREAM', '5xx ×3 → "Groq is down right now"');
   const ms = groq.parseDuration;
   check(ms('2m59.56s') === 179560 && ms('7.66s') === 7660 && ms('120ms') === 120 && ms('3') === 3000, 'parseDuration formats');
 }
@@ -198,7 +198,7 @@ const v = (d, company = 'Swiggy', about = '') => draft.validateDraft(draft.norma
   check(retry.at(-1).content.startsWith('Fix: body must mention the company name "Swiggy"') && retry.at(-2).role === 'assistant', 'retry sends the previous output + "Fix: …"');
   reset(ok({ subject: 'x', body: 'y' }), ok({ subject: 'x', body: 'y' }));
   const e = await draft.buildDraft({ company: 'Swiggy', role: 'react-native', about: '' }, PROFILE).catch((x) => x);
-  check(e instanceof draft.DraftInvalidError && draft.draftErrorMessage(e).startsWith('Draft nahi bana'), 'still invalid → DraftInvalidError + Hinglish message');
+  check(e instanceof draft.DraftInvalidError && draft.draftErrorMessage(e).startsWith('Could not write the draft'), 'still invalid → DraftInvalidError + error message');
 }
 
 console.log('\n── draftWorker (isolated DB)');
@@ -260,11 +260,11 @@ const statuses = async () => Object.fromEntries((await Job.find({ user: userId }
   await waitFor(async () => (await Job.countDocuments({ user: userId, status: 'pending' })) === 3);
   await sleep(100);
   const after = await Job.find({ user: userId }).lean();
-  check(calls.length === 1 && after.every((j) => /^Groq ki aaj ki free limit poori — reset ke baad apne aap banega \(~\d\d:\d\d\)$/.test(j.error)), 'daily 429 → stops after 1 call, all rows pending with the limit message');
+  check(calls.length === 1 && after.every((j) => /^Groq daily free limit used up — drafts resume on their own after the reset \(~\d\d:\d\d\)$/.test(j.error)), 'daily 429 → stops after 1 call, all rows pending with the limit message');
   const r = await worker.enqueue(userId);
   check(r.started === 0 && calls.length === 1 && Boolean((await worker.getAiStatus(userId)).pausedUntil), 'enqueue while paused → no call; pausedUntil shown');
   const now = await worker.draftNow(await Job.findById(rows[0]._id)).catch((x) => x);
-  check(now.status === 503 && now.message.startsWith('Groq ki aaj ki free limit'), 'regenerate while paused → 503 + limit message');
+  check(now.status === 503 && now.message.startsWith('Groq daily free limit'), 'regenerate while paused → 503 + limit message');
   defaultResponder = (body) => ok(goodDraft(companyOf(body)));
   check(await waitFor(async () => (await Job.countDocuments({ user: userId, status: 'drafted' })) === 3, 12000), 'after resetAt (+5s) the worker resumes and drafts all of them');
   await Job.deleteMany({ user: userId });
@@ -276,7 +276,7 @@ const statuses = async () => Object.fromEntries((await Job.find({ user: userId }
   await mk('K2', 'a@k2.com');
   await worker.enqueue(userId);
   await waitFor(async () => (await Job.countDocuments({ user: userId, status: 'pending' })) === 2);
-  check(calls.length === 1 && (await Job.find({ user: userId }).lean()).every((j) => j.error.includes('GROQ_API_KEY galat hai')), 'bad key → one call, every queued row gets the key message');
+  check(calls.length === 1 && (await Job.find({ user: userId }).lean()).every((j) => j.error.includes('GROQ_API_KEY is wrong')), 'bad key → one call, every queued row gets the key message');
   await Job.updateMany({ user: userId }, { $set: { status: 'drafting', error: '' } });
   worker.__resetDraftWorker();
   defaultResponder = (body) => ok(goodDraft(companyOf(body)));

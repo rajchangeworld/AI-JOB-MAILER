@@ -132,8 +132,8 @@ console.log('\n── start + order + gap');
   const low = await mkJob(u, 'Lowco', { emailConfidence: 'low' });
   const pre = await sw.previewSend(u);
   check(pre.drafted === 4 && pre.willQueue === 3 && pre.lowConfidence === 1 && pre.mode === 'test' && pre.etaMinutes === 6, 'preview: 4 drafted, 3 will queue (low excluded), ETA (3-1)×3 = 6 min', JSON.stringify({ willQueue: pre.willQueue, eta: pre.etaMinutes }));
-  check(pre.warnings.some((w) => w.startsWith('TEST mode — saare emails i***@example.com')), 'preview warnings: TEST mode (masked)');
-  check(pre.warnings.includes('Companies ke reply SMTP_USER (s***@gmail.com) par aayenge — app wahi inbox padhta hai'), 'send dialog warning: senderEmail ≠ SMTP_USER → "Companies ke reply SMTP_USER (s***@gmail.com) par aayenge — app wahi inbox padhta hai"');
+  check(pre.warnings.some((w) => w.startsWith('TEST mode — all emails go to i***@example.com')), 'preview warnings: TEST mode (masked)');
+  check(pre.warnings.includes('Company replies will come to SMTP_USER (s***@gmail.com) — the app reads that inbox'), 'send dialog warning: senderEmail ≠ SMTP_USER → "Company replies will come to SMTP_USER (s***@gmail.com) — the app reads that inbox"');
   const qs = await sw.getQueueStatus(u);
   check(qs.senderMismatch === true && qs.replyTo === null, 'queue-status: senderMismatch true, replyTo null (default)');
   const r = await sw.startSending(u);
@@ -166,10 +166,10 @@ console.log('\n── start + order + gap');
   const u = await mkUser({ resume: undefined });
   await mkJob(u, 'Alpha');
   const e = await sw.startSending(u).catch((x) => x);
-  check(e.status === 409 && e.message === 'Pehle Profile me resume upload karo', 'resume missing → 409 "Pehle Profile me resume upload karo"');
+  check(e.status === 409 && e.message === 'Upload a resume in Profile first', 'resume missing → 409 "Upload a resume in Profile first"');
   sw.__resetSendWorker({ smtpOk: false });
   const e2 = await sw.startSending(u).catch((x) => x);
-  check(e2.status === 503 && /Gmail sending OFF/.test(e2.message), 'SMTP not working → 503, nothing queued');
+  check(e2.status === 503 && /Gmail sending is OFF/.test(e2.message), 'SMTP not working → 503, nothing queued');
 }
 
 console.log('\n── daily rolling limit');
@@ -187,10 +187,26 @@ console.log('\n── daily rolling limit');
   const s = await sw.getQueueStatus(u);
   check(sent.length === 2 && s.paused && s.pausedReason === 'daily_limit' && new Date(s.pausedUntil).getTime() === t0 + 24 * 60 * MIN, 'limit 2 → 2 sent, paused daily_limit until the oldest send + 24h');
   const e = await sw.resumeQueue(u).catch((x) => x);
-  check(e.status === 409 && /Daily limit abhi bhi poori/.test(e.message), 'Resume while the window is full → 409 with the time');
+  check(e.status === 409 && /Daily limit still used up/.test(e.message), 'Resume while the window is full → 409 with the time');
   clock = t0 + 24 * 60 * MIN + 1000;
   await tick();
   check(sent.length === 3 && (await st(rows[2]._id)) === 'sent', 'oldest send leaves the 24h window → resumes by itself');
+}
+{
+  await reset();
+  const u = await mkUser({ dailyLimit: 2 });
+  await mkJob(u, 'EarlierLive', { status: 'sent', sentMode: 'live', sentAt: new Date(clock - 60 * MIN) });
+  const [x, y] = [await mkJob(u, 'M1'), await mkJob(u, 'M2')];
+  const before = (await sw.getQueueStatus(u)).remainingToday;
+  await sw.startSending(u);
+  await tick();
+  clock += 3 * MIN;
+  await tick();
+  const s = await sw.getQueueStatus(u);
+  check(
+    before === 1 && sent.length === 1 && (await st(x._id)) === 'sent' && (await st(y._id)) === 'queued' && s.pausedReason === 'daily_limit',
+    'TEST mode: a LIVE send from the last 24h counts toward the daily limit too (same Gmail account)',
+  );
 }
 
 console.log('\n── SMTP errors');
@@ -205,7 +221,7 @@ console.log('\n── SMTP errors');
   check((await st(a._id)) === 'queued' && s.paused && s.pausedReason === 'smtp_auth' && !sw.smtpState().ok, 'auth (535) → row back to queued, paused smtp_auth, sending off');
   verifyOk = false;
   const e = await sw.resumeQueue(u).catch((x) => x);
-  check(e.status === 409 && e.message === 'Gmail App Password galat hai — backend/.env check karo', 'Resume with a still-wrong password → 409');
+  check(e.status === 409 && e.message === 'Gmail App Password is wrong — check backend/.env', 'Resume with a still-wrong password → 409');
   verifyOk = true;
   s = await sw.resumeQueue(u);
   await tick();
@@ -238,7 +254,7 @@ console.log('\n── SMTP errors');
   failNext = [smtpError('EENVELOPE', 550, '550 5.1.1 The email account that you tried to reach does not exist')];
   await tick();
   const A = await Job.findById(a._id).lean();
-  check(A.status === 'failed' && A.error === 'Ye email address exist nahi karta' && /5\.1\.1/.test(A.lastSendError), 'recipient rejected (550 5.1.1) → failed "Ye email address exist nahi karta"');
+  check(A.status === 'failed' && A.error === 'This email address does not exist' && /5\.1\.1/.test(A.lastSendError), 'recipient rejected (550 5.1.1) → failed "This email address does not exist"');
   await tick();
   check((await st(b._id)) === 'sent', '… and the next row continues (no email went out, so no gap)');
 }
@@ -257,7 +273,7 @@ console.log('\n── SMTP errors');
   failNext = [smtpError('ETIMEDOUT', undefined, 'Connection timeout')];
   await tick();
   const A2 = await Job.findById(a._id).lean();
-  check(A2.status === 'failed' && /Email nahi gaya \(ETIMEDOUT\)/.test(A2.error), 'second failure → failed with a short reason', A2.error);
+  check(A2.status === 'failed' && /Email not sent \(ETIMEDOUT\)/.test(A2.error), 'second failure → failed with a short reason', A2.error);
   check(sw.classifySmtpError(smtpError('', 553, '553 5.1.3 invalid address')) === 'recipient' && sw.classifySmtpError(smtpError('ESOCKET', undefined, 'socket hang up')) === 'transient', 'classify: 553 → recipient, socket → transient');
 }
 
@@ -270,7 +286,7 @@ console.log('\n── duplicate re-check, recovery, cancel / retry, reset');
   await sw.startSending(u);
   await tick();
   const D = await Job.findById(dup._id).lean();
-  check(D.status === 'skipped' && D.error === 'Is company ko pehle hi email ja chuka hai (Swiggy) — ek company ek email' && sent.length === 0, 'same domain already sent LIVE → skipped before sending');
+  check(D.status === 'skipped' && D.error === 'This company already got an email (Swiggy) — one email per company' && sent.length === 0, 'same domain already sent LIVE → skipped before sending');
 }
 {
   await reset();
@@ -278,7 +294,7 @@ console.log('\n── duplicate re-check, recovery, cancel / retry, reset');
   const stuck = await mkJob(u, 'Stuck', { status: 'sending' });
   const rec = await sw.startSendWorker({ interval: false });
   const S = await Job.findById(stuck._id).lean();
-  check(rec.recovered === 1 && S.status === 'failed' && S.error.startsWith('Server band hua jab ye email ja raha tha'), "startup: 'sending' → failed with the Sent-folder message");
+  check(rec.recovered === 1 && S.status === 'failed' && S.error.startsWith('The server stopped while this email was being sent'), "startup: 'sending' → failed with the Sent-folder message");
   await tick();
   check(sent.length === 0, '… and it is never resent automatically');
   const r = await sw.retryFailed(await Job.findById(stuck._id));
@@ -296,7 +312,7 @@ console.log('\n── duplicate re-check, recovery, cancel / retry, reset');
   const c = await sw.cancelQueued(await Job.findById(b._id));
   check(c.status === 'drafted' && !c.queuedAt, 'Cancel: queued → drafted');
   await Job.updateOne({ _id: a._id }, { $set: { status: 'sending' } });
-  check((await sw.cancelQueued(await Job.findById(a._id)).catch((x) => x)).message === 'Abhi bheja ja raha hai — cancel nahi ho sakta', 'Cancel while sending → 409');
+  check((await sw.cancelQueued(await Job.findById(a._id)).catch((x) => x)).message === 'Being sent right now — cannot cancel', 'Cancel while sending → 409');
 }
 {
   await reset();
@@ -357,13 +373,13 @@ console.log('\n── Reply-To opt-in');
   const u = await mkUser({ replyToProfileEmail: true });
   const j = await mkJob(u, 'OptIn');
   const pre = await sw.previewSend(u);
-  check(pre.warnings.includes('Reply-To ON: companies ke reply a***@example.com par jayenge — wo app me NAHI dikhenge') && !pre.warnings.some((w) => w.startsWith('Companies ke reply SMTP_USER')), 'opt-in → send dialog warns replies will NOT show in the app');
+  check(pre.warnings.includes('Reply-To ON: company replies will go to a***@example.com — they will NOT show in the app') && !pre.warnings.some((w) => w.startsWith('Company replies will come to SMTP_USER')), 'opt-in → send dialog warns replies will NOT show in the app');
   check((await sw.getQueueStatus(u)).replyTo === 'a***@example.com', 'queue-status: replyTo masked');
   await sw.startSending(u);
   await tick();
   check(sent.length === 1 && sent[0].replyTo === 'aarav.personal@example.com' && (await st(j._id)) === 'sent', 'opt-in → the queued send carries Reply-To = senderEmail');
   const u2 = await mkUser({ senderEmail: 'sender.account@gmail.com' });
-  check(!(await sw.previewSend(u2)).warnings.some((w) => /Companies ke reply|Reply-To ON/.test(w)) && (await sw.getQueueStatus(u2)).senderMismatch === false, 'senderEmail = SMTP_USER → no reply warning');
+  check(!(await sw.previewSend(u2)).warnings.some((w) => /Company replies|Reply-To ON/.test(w)) && (await sw.getQueueStatus(u2)).senderMismatch === false, 'senderEmail = SMTP_USER → no reply warning');
 }
 
 // LIVE mode in its own process (env is read once): real To, no prefix
@@ -382,6 +398,74 @@ console.log('\n── Reply-To opt-in');
   check(o.gapOverride === null && o.ignored === true, 'SEND_GAP_SECONDS_OVERRIDE is ignored in LIVE mode');
   const bad = spawnSync('node', ['--input-type=module', '-e', `process.env.MONGO_URI='x'; process.env.SEND_MODE='LIVEE'; const { env } = await import(${JSON.stringify(`${SRC}/config/env.js`)}); console.log(env.SEND_MODE)`], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
   check(bad.stdout.trim().split('\n').pop() === 'test', 'SEND_MODE with a typo ("LIVEE") → TEST mode (safe default)');
+}
+
+// LIVE mode end to end through the worker (own process + own throwaway DB, fake SMTP): only To + subject differ
+// from TEST — same daily limit (TEST sends count too), same profile gap, same one-email-per-company rule
+{
+  const LIVE_DB = `${env.MONGO_URI}_live`;
+  const code = `
+    process.env.MONGO_URI=${JSON.stringify(LIVE_DB)}; process.env.UPLOAD_DIR=${JSON.stringify(UPLOADS)};
+    process.env.SEND_MODE='live'; process.env.SEND_TEST_TO='inbox.owner@example.com'; process.env.SMTP_USER='sender.account@gmail.com'; process.env.SMTP_PASS='x';
+    process.env.SEND_GAP_SECONDS_OVERRIDE='5';
+    const SRC = ${JSON.stringify(SRC)};
+    const { env } = await import(SRC + '/config/env.js');
+    const sw = await import(SRC + '/services/sendWorker.js');
+    const { Job } = await import(SRC + '/models/Job.js');
+    const { Profile } = await import(SRC + '/models/Profile.js');
+    const mongoose = Job.base;
+    let clock = Date.parse('2026-11-21T10:00:00Z');
+    const sent = [];
+    sw.__setSendDeps({ now: () => clock, send: async (m) => { sent.push(m); return { messageId: m.messageId }; }, verify: async () => ({ ok: true }), log: () => {}, kick: () => {} });
+    sw.__resetSendWorker({ smtpOk: true });
+    await mongoose.connect(env.MONGO_URI);
+    await mongoose.connection.db.dropDatabase();
+    const user = new mongoose.Types.ObjectId();
+    await Profile.create({ user, fullName: 'Aarav Mehta', senderEmail: 'sender.account@gmail.com', dailyLimit: 3, gapMinutes: 3,
+      resume: { originalName: 'Aarav_Mehta_Resume.pdf', fileName: ${JSON.stringify(resumeName)}, size: 15, uploadedAt: new Date() } });
+    let order = 0;
+    const SUBJECT = 'Application for Backend Developer – Aarav Mehta';
+    const mk = (company, email, extra = {}) => Job.create({ user, company, companyKey: company.toLowerCase(), email, role: 'backend',
+      status: 'drafted', subject: SUBJECT, body: 'Hi ' + company + ' Hiring Team,\\n\\nThanks', order: ++order, ...extra });
+    await mk('TestOnly', 'careers@testonly.com', { status: 'sent', sentMode: 'test', sentAt: new Date(clock - 60 * 60_000) });
+    await mk('Swiggy', 'careers@swiggy.in', { status: 'sent', sentMode: 'live', sentAt: new Date(clock - 5 * 60_000) });
+    const dup = await mk('Instamart', 'jobs@swiggy.in');
+    const acme = await mk('Acme', 'careers@acme.com');
+    const beta = await mk('Beta', 'careers@beta.com');
+    const before = (await sw.getQueueStatus(user)).remainingToday;
+    await sw.startSending(user);
+    await sw.tick(); // Instamart: same domain as the LIVE Swiggy send → skipped, no gap
+    await sw.tick(); // Acme → sent
+    const A = await Job.findById(acme._id).lean();
+    const q = await mongoose.connection.db.collection('sendqueues').findOne({ user });
+    clock += 5_000;
+    await sw.tick(); // 5 s later: the TEST-only override must NOT apply
+    const after5s = sent.length;
+    clock += 3 * 60_000;
+    await sw.tick(); // window: TEST + Swiggy + Acme = 3 = dailyLimit → pause
+    const s = await sw.getQueueStatus(user);
+    const D = await Job.findById(dup._id).lean();
+    const m = sent[0] || {};
+    const out = { mode: env.SEND_MODE, before, sentCount: sent.length, to: m.to, subject: m.subject, subjectOk: m.subject === SUBJECT,
+      replyTo: m.replyTo || null, attachments: (m.attachments || []).length, aSentMode: A.sentMode, dupStatus: D.status, dupError: D.error,
+      gapMs: q.nextSendAt - A.sentAt, after5s, paused: s.paused, pausedReason: s.pausedReason, betaStatus: (await Job.findById(beta._id).lean()).status };
+    await mongoose.connection.db.dropDatabase();
+    await mongoose.disconnect();
+    console.log(JSON.stringify(out));
+    process.exit(0);`;
+  const out = spawnSync('node', ['--input-type=module', '-e', code], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', timeout: 60_000 });
+  let o = {};
+  try {
+    o = JSON.parse(out.stdout.trim().split('\n').pop());
+  } catch {
+    check(false, 'LIVE worker run', (out.stderr || out.stdout || '').slice(0, 300));
+  }
+  check(o.mode === 'live' && o.before === 1, 'LIVE: TEST sends from the last 24h count toward the daily limit (3 − 2 = 1 left)', `before=${o.before}`);
+  check(o.dupStatus === 'skipped' && o.dupError === 'This company already got an email (Swiggy) — one email per company', 'LIVE: one email per company — same domain as an earlier LIVE send → skipped, nothing sent');
+  check(o.sentCount === 1 && o.to === 'careers@acme.com' && o.aSentMode === 'live', 'LIVE: To = the company email (not SEND_TEST_TO), stored as sentMode live', o.to);
+  check(o.subjectOk && !/\[TEST/.test(o.subject || '') && o.replyTo === null && o.attachments === 1, 'LIVE: subject has no "[TEST → …]" prefix, no Reply-To, resume attached', o.subject);
+  check(o.gapMs === 3 * MIN && o.after5s === 1, 'LIVE: gap = profile gapMinutes (3 min); the 5 s TEST override is ignored', `gap=${o.gapMs}ms`);
+  check(o.sentCount === 1 && o.paused && o.pausedReason === 'daily_limit' && o.betaStatus === 'queued', 'LIVE: daily limit reached → paused, the next row waits in the queue');
 }
 
 sw.__resetSendWorker();

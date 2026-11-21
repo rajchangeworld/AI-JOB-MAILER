@@ -85,7 +85,7 @@ export function AuthProvider({ children }) {
         }
         if (event.type === 'expired' && stateRef.current.status === 'authed') {
           clearSession(); // ProtectedRoute then redirects to /login?next=<this page>
-          toast.error('Session khatam — dobara login karo');
+          toast.error('Session expired — please log in again');
         }
       }),
     [clearSession, toast],

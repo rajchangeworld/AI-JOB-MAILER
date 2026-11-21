@@ -3,7 +3,7 @@ import { STATUS, UNDELETABLE_STATUSES } from './constants.js';
 /** queued / sending / sent rows can't be edited, deleted or moved (the backend answers 409) */
 export const isLocked = (job) => UNDELETABLE_STATUSES.includes(job.status);
 
-/** "Sent 20 Nov" / "Draft ready" — the bit in "Pehle se list me hai (…)" */
+/** "Sent 20 Nov" / "Draft ready" — the bit in "Already in the list (…)" */
 export function existingLabel(status, sentAt) {
   if (status === 'sent' && sentAt) {
     return `Sent ${new Date(sentAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
@@ -11,13 +11,13 @@ export function existingLabel(status, sentAt) {
   return STATUS[status]?.label || status || '';
 }
 
-/** "Pehle se list me hai (Sent 20 Nov)" for a preview / skipped row with result 'already_added' */
+/** "Already in the list (Sent 20 Nov)" for a preview / skipped row with result 'already_added' */
 export function alreadyAddedText(row) {
   const label = existingLabel(row.existingStatus, row.existingSentAt);
-  return `Pehle se list me hai${label ? ` (${label})` : ''}`;
+  return `Already in the list${label ? ` (${label})` : ''}`;
 }
 
-/** "Pehle se list me hai — Swiggy (@swiggy.in)" → "Swiggy (@swiggy.in)" */
+/** "Already in the list — Swiggy (@swiggy.in)" → "Swiggy (@swiggy.in)" */
 export const matchOf = (row) => (row.message || '').split(' — ').slice(1).join(' — ').trim();
 
 /**

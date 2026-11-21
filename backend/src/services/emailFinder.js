@@ -10,9 +10,9 @@ import { costOf, extract as tavilyExtract, search as tavilySearch } from './tavi
 import { aiPausedUntil, pauseDrafts } from './draftWorker.js';
 
 export const NOT_FOUND = {
-  domain: 'Company ki official website nahi mili',
-  email: 'Public HR email nahi mila',
-  mx: 'Email ka domain mail receive nahi karta',
+  domain: 'Official company website not found',
+  email: 'No public HR email found',
+  mx: 'The email domain does not receive mail',
 };
 
 // Sites that list companies but aren't the company's own website (matched on the domain's name part)
@@ -471,7 +471,7 @@ export async function findEmail(job, { maxCredits = env.FIND_MAX_CREDITS } = {})
   const dom = emailDomain(pick.email);
   const dup = others.find((o) => o.email === pick.email || (dom && emailDomain(o.email) === dom));
   if (dup) {
-    return { status: 'skipped', error: `Ye email pehle se ${dup.company} ke liye list me hai — ek company ek email`, ...pick, trace };
+    return { status: 'skipped', error: `This email is already in the list for ${dup.company} — one email per company`, ...pick, trace };
   }
   return { status: 'found', ...pick, trace };
 }

@@ -33,10 +33,10 @@ export function AiEmailTags({ job, showSource = false }) {
   const source = job.emailSource && job.emailSource !== 'user' ? job.emailSource : '';
   return (
     <>
-      <span className="tag tag--ai" data-tip={source ? `Mila: ${prettyUrl(source)}` : 'AI ne dhoondha'}>
+      <span className="tag tag--ai" data-tip={source ? `Found at: ${prettyUrl(source)}` : 'Found by AI'}>
         AI
       </span>
-      <span className={`tag tone-${c.tone}`} data-tip={source ? `Mila: ${prettyUrl(source)}` : undefined}>
+      <span className={`tag tone-${c.tone}`} data-tip={source ? `Found at: ${prettyUrl(source)}` : undefined}>
         {c.label}
       </span>
       {showSource && source && (

@@ -48,7 +48,7 @@ export async function classifyReply({ company, role, mySubject, theirReply }) {
   const input = { company: clip(company, 120), role: clip(role, 40), mySubject: clip(mySubject, 200), theirReply: clip(theirReply, MAX_REPLY_CHARS) };
   const res = await chatJSON({ system: CLASSIFY_PROMPT, user: JSON.stringify(input), maxTokens: 400, temperature: 0.2 });
   const d = res.data || {};
-  if (!CATEGORIES.includes(d.category)) throw new AiError('AI ne galat category di', 'FORMAT');
+  if (!CATEGORIES.includes(d.category)) throw new AiError('AI returned an invalid category', 'FORMAT');
   return {
     category: d.category,
     summary: clip(String(d.summary || '').trim(), 300),
@@ -93,5 +93,5 @@ export async function draftReply({ company, role, category, theirReply, me }) {
     if (!problems.length) return { body, needsFill: body.includes('[fill this]') };
     messages = [...messages, { role: 'assistant', content: JSON.stringify(res.data) }, { role: 'user', content: `Fix: ${problems.join('; ')}. Return the full corrected JSON.` }];
   }
-  throw new AiError('AI ka reply draft rules par fit nahi hua — dobara try karo', 'INVALID');
+  throw new AiError('The AI reply draft did not pass the rules — try again', 'INVALID');
 }

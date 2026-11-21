@@ -33,14 +33,14 @@ export default function Sidebar({ open, onClose }) {
   if (!queue) detail = '';
   else if (!queue.sendingEnabled) detail = offText(queue).split(' — ')[0];
   else if (queue.paused) detail = pausedText(queue).title;
-  else if (queue.sending) detail = 'Bhej raha hai…';
+  else if (queue.sending) detail = 'Sending…';
   else if (queued && queue.nextSendAt) {
     detail = (
       <>
-        Agla email <Countdown target={queue.nextSendAt} doneText="abhi" /> me · {queued} queue me
+        Next email in <Countdown target={queue.nextSendAt} doneText="now" /> · {queued} in queue
       </>
     );
-  } else detail = 'Queue khaali — Companies page par "Send" dabao';
+  } else detail = 'Queue empty — press "Send" on the Companies page';
 
   return (
     <aside className={`sidebar ${open ? 'is-open' : ''}`} aria-label="Main navigation">

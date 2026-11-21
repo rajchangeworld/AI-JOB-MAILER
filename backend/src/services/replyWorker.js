@@ -26,7 +26,7 @@ const CHECK_NOW_GAP_MS = 60_000;
 const AUTH_RETRY_MS = 30 * 60_000; // a wrong password: don't hammer Gmail (it locks the account for a while)
 const MAX_CLASSIFY_ATTEMPTS = 3;
 const MAX_TEXT = 20_000;
-export const BOUNCE_ERROR = 'Email bounce hua — ye address exist nahi karta';
+export const BOUNCE_ERROR = 'Email bounced — this address does not exist';
 
 // Swappable for unit tests: fake IMAP, fake clock, fake Groq, captured logs
 const realDeps = {
@@ -226,7 +226,7 @@ async function storeInbound(job, parsed, { uid, mailbox, bounce }) {
   const newer = !thread.lastMessageAt || parsed.date >= thread.lastMessageAt;
   const set = { unread: true, archived: false };
   if (newer) set.lastMessageAt = parsed.date;
-  if (bounce) Object.assign(set, { category: 'bounce', classifyPending: false, summary: 'Email deliver nahi hua — ye address exist nahi karta.', nextStep: 'Company ka sahi email dhoondo, row edit karke Retry karo.' });
+  if (bounce) Object.assign(set, { category: 'bounce', classifyPending: false, summary: 'The email was not delivered — this address does not exist.', nextStep: 'Find the correct company email, edit the row and Retry.' });
   else {
     if (!thread.fromEmail) Object.assign(set, { fromEmail: parsed.from, fromName: parsed.fromName });
     if (newer && thread.category !== 'bounce') Object.assign(set, { category: 'unclassified', classifyPending: true, classifyAttempts: 0 });
@@ -340,18 +340,18 @@ export function checkOnce() {
 
 /** "Check now" (POST /replies/check-now): at most once per 60s → { newReplies } for this user */
 export async function checkNow(userId) {
-  if (!env.REPLIES_ENABLED) throw new ApiError(503, 'Replies OFF — backend/.env me SMTP_USER / SMTP_PASS daalo');
+  if (!env.REPLIES_ENABLED) throw new ApiError(503, 'Replies OFF — set SMTP_USER / SMTP_PASS in backend/.env');
   if (!running) {
     const wait = status.lastStartAt + CHECK_NOW_GAP_MS - deps.now();
     if (status.lastStartAt && wait > 0) {
-      throw new ApiError(429, `Abhi abhi check hua — ${Math.ceil(wait / 1000)}s baad dobara try karo`, { retryInSeconds: Math.ceil(wait / 1000) });
+      throw new ApiError(429, `Just checked — try again in ${Math.ceil(wait / 1000)}s`, { retryInSeconds: Math.ceil(wait / 1000) });
     }
   }
   let r;
   try {
     r = await checkOnce();
   } catch {
-    throw new ApiError(502, `Gmail check nahi ho paya (${status.error || 'error'}) — thodi der me apne aap phir try hoga`);
+    throw new ApiError(502, `Gmail check failed (${status.error || 'error'}) — it will retry on its own shortly`);
   }
   return { newReplies: r.newByUser.get(String(userId)) || 0, checkedAt: status.lastCheckAt };
 }

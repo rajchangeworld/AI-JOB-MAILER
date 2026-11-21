@@ -13,7 +13,7 @@ const credentialsLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
   skipSuccessfulRequests: true,
-  message: { message: 'Bahut zyada try kiye — 15 minute baad dobara karo' },
+  message: { message: 'Too many attempts — try again in 15 minutes' },
 });
 
 // forgot + reset: 5 per hour per IP
@@ -21,7 +21,7 @@ const recoveryLimiter = rateLimit({
   ...limiterDefaults,
   windowMs: 60 * 60 * 1000,
   limit: 5,
-  message: { message: 'Bahut zyada try kiye — 1 ghante baad dobara karo' },
+  message: { message: 'Too many attempts — try again in 1 hour' },
 });
 
 const router = Router();

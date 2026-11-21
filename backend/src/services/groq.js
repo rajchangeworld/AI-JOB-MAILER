@@ -17,20 +17,20 @@ export class AiError extends Error {
 }
 export class AiAuthError extends AiError {
   constructor() {
-    super('GROQ_API_KEY galat hai', 'AUTH');
+    super('GROQ_API_KEY is wrong', 'AUTH');
     this.name = 'AiAuthError';
   }
 }
 /** Daily quota (TPD / RPD) used up. `resetAt` = when drafting can start again. */
 export class AiLimitError extends AiError {
   constructor(resetAt) {
-    super('Groq ki aaj ki free limit poori', 'DAILY_LIMIT', { resetAt });
+    super('Groq daily free limit used up', 'DAILY_LIMIT', { resetAt });
     this.name = 'AiLimitError';
   }
 }
 export class AiFormatError extends AiError {
   constructor() {
-    super('AI ne galat format diya', 'FORMAT');
+    super('AI returned the wrong format', 'FORMAT');
     this.name = 'AiFormatError';
   }
 }
@@ -111,7 +111,7 @@ function classify429(res, message) {
  * @returns {Promise<{ data: object, usage: { prompt, completion, total }, model: string, ms: number, rate: object }>}
  */
 export async function chatJSON({ system, user, messages, maxTokens = 900, temperature = 0.6, model = env.GROQ_MODEL } = {}) {
-  if (!env.AI_ENABLED) throw new AiError('AI off hai — backend/.env me GROQ_API_KEY daalo', 'AI_OFF');
+  if (!env.AI_ENABLED) throw new AiError('AI is off — set GROQ_API_KEY in backend/.env', 'AI_OFF');
 
   const payload = {
     model,
@@ -153,7 +153,7 @@ export async function chatJSON({ system, user, messages, maxTokens = 900, temper
         continue;
       }
       throw new AiError(
-        timeout ? 'AI ne 30 sec me jawab nahi diya' : 'Groq tak pahunch nahi paaye (network)',
+        timeout ? 'AI did not answer within 30 sec' : 'Could not reach Groq (network)',
         timeout ? 'TIMEOUT' : 'NETWORK',
       );
     } finally {
@@ -195,11 +195,11 @@ export async function chatJSON({ system, user, messages, maxTokens = 900, temper
         await deps.sleep(Math.min(MAX_MINUTE_WAIT_MS, (wait ?? backoff(tries)) + 250));
         continue;
       }
-      throw new AiError('Groq abhi busy hai (per-minute limit) — thodi der baad try karo', 'RATE_LIMIT');
+      throw new AiError('Groq is busy right now (per-minute limit) — try again in a bit', 'RATE_LIMIT');
     }
 
     if (res.status === 404 || /model_not_found|model_decommissioned/i.test(apiCode)) {
-      throw new AiError(`Model "${model}" Groq par nahi mila — backend/.env me GROQ_MODEL check karo`, 'MODEL');
+      throw new AiError(`Model "${model}" not found on Groq — check GROQ_MODEL in backend/.env`, 'MODEL');
     }
 
     if (res.status === 400) {
@@ -214,7 +214,7 @@ export async function chatJSON({ system, user, messages, maxTokens = 900, temper
         }
         throw new AiFormatError();
       }
-      throw new AiError(`Groq ne request reject ki (model ${model}): ${apiMessage.slice(0, 160)}`, 'BAD_REQUEST');
+      throw new AiError(`Groq rejected the request (model ${model}): ${apiMessage.slice(0, 160)}`, 'BAD_REQUEST');
     }
 
     if (res.status >= 500 || res.status === 408) {
@@ -222,7 +222,7 @@ export async function chatJSON({ system, user, messages, maxTokens = 900, temper
         await deps.sleep(backoff(tries));
         continue;
       }
-      throw new AiError('Groq abhi down hai — thodi der baad try karo', 'UPSTREAM');
+      throw new AiError('Groq is down right now — try again in a bit', 'UPSTREAM');
     }
 
     throw new AiError(`Groq error ${res.status}: ${apiMessage.slice(0, 160)}`, 'HTTP');

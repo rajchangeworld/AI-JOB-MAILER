@@ -48,7 +48,7 @@ const jobSchema = new mongoose.Schema(
     sentMode: { type: String, enum: ['', 'test', 'live'], default: '' }, // test = went to SEND_TEST_TO
     messageId: { type: String, default: '' }, // for matching replies later
     sendAttempts: { type: Number, default: 0 },
-    lastSendError: { type: String, default: '' }, // technical detail; `error` has the short Hinglish reason
+    lastSendError: { type: String, default: '' }, // technical detail; `error` has the short readable reason
     // replies
     hasReply: { type: Boolean, default: false },
     replyCategory: { type: String, default: '' },

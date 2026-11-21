@@ -19,15 +19,15 @@ import {
   startSession,
 } from '../utils/tokens.js';
 
-const LOGIN_FAILED = 'Email ya password galat hai';
-const RESET_INVALID = 'Reset link expire ya invalid hai — dobara request karo';
-const FORGOT_REPLY = 'Agar ye email registered hai to reset link bhej diya gaya hai';
+const LOGIN_FAILED = 'Wrong email or password';
+const RESET_INVALID = 'This reset link has expired or is invalid — request a new one';
+const FORGOT_REPLY = 'If this email is registered, a reset link has been sent';
 const RESET_TTL_MS = 30 * 60 * 1000;
 
 /** POST /api/auth/signup { name, email, password } → 201 { user, accessToken } */
 export async function signup(req, res) {
   const { name, email, password } = validateSignup(req.body);
-  if (await User.exists({ email })) throw ApiError.conflict('Ye email pehle se registered hai — login karo');
+  if (await User.exists({ email })) throw ApiError.conflict('This email is already registered — please log in');
 
   const user = new User({ name, email, lastLoginAt: new Date() });
   await user.setPassword(password);
@@ -137,7 +137,7 @@ export async function changePassword(req, res) {
   const user = await User.findById(req.user._id).select('+passwordHash');
 
   if (!(await user.checkPassword(currentPassword))) {
-    throw ApiError.fields({ currentPassword: 'Current password galat hai' }, 'Current password galat hai');
+    throw ApiError.fields({ currentPassword: 'Current password is wrong' }, 'Current password is wrong');
   }
   const pwErr = passwordError(newPassword);
   throwIfErrors({

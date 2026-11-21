@@ -203,7 +203,7 @@ console.log('\n── findEmail pipeline');
   tavilyHandler = web('zeta', 'gamma.com', { domainResults: [result('https://www.zetaglobal.com/'), result('https://gamma.com/zeta-labs', 'Zeta Labs by Gamma')] });
   domainAnswer = () => ({ domain: 'made-up-zeta.com', reason: 'guess' });
   const r = await finder.findEmail(job);
-  check(r.status === 'not_found' && r.error === 'Company ki official website nahi mili' && gCalls.length === 1, 'unclear domain → Groq; a domain NOT in the list is rejected');
+  check(r.status === 'not_found' && r.error === 'Official company website not found' && gCalls.length === 1, 'unclear domain → Groq; a domain NOT in the list is rejected');
   reset();
   domainAnswer = () => ({ domain: 'gamma.com', reason: 'official page' });
   emailAnswer = firstCandidate('medium');
@@ -217,10 +217,10 @@ console.log('\n── findEmail pipeline');
   tavilyHandler = web('acme', 'acme.com');
   emailAnswer = () => ({ email: 'made.up@acme.com', sourceUrl: 'https://acme.com', confidence: 'high', reason: 'guessed' });
   const r = await finder.findEmail(job);
-  check(r.status === 'not_found' && r.error === 'Public HR email nahi mila' && /not in the candidates/.test(r.trace.aiReason), 'AI returns an email NOT in candidates → rejected');
+  check(r.status === 'not_found' && r.error === 'No public HR email found' && /not in the candidates/.test(r.trace.aiReason), 'AI returns an email NOT in candidates → rejected');
   reset();
   emailAnswer = () => ({ email: null, sourceUrl: null, confidence: 'low', reason: 'nothing for jobs' });
-  check((await finder.findEmail(job)).error === 'Public HR email nahi mila', 'AI returns null → not_found');
+  check((await finder.findEmail(job)).error === 'No public HR email found', 'AI returns null → not_found');
   await Job.deleteMany({});
 }
 {
@@ -229,7 +229,7 @@ console.log('\n── findEmail pipeline');
   tavilyHandler = web('nomx', 'nomx.com');
   emailAnswer = firstCandidate('high');
   const r = await finder.findEmail(job);
-  check(r.status === 'not_found' && r.error === 'Email ka domain mail receive nahi karta' && r.trace.mx === false, 'no MX record → not_found "domain mail receive nahi karta"');
+  check(r.status === 'not_found' && r.error === 'The email domain does not receive mail' && r.trace.mx === false, 'no MX record → not_found "domain does not receive mail"');
   await Job.deleteMany({});
 }
 {
@@ -240,7 +240,7 @@ console.log('\n── findEmail pipeline');
   domainAnswer = () => ({ domain: 'swiggy.in', reason: 'Instamart is on swiggy.in' });
   emailAnswer = firstCandidate('high');
   const r = await finder.findEmail(job);
-  check(r.status === 'skipped' && r.error === 'Ye email pehle se Swiggy ke liye list me hai — ek company ek email', 'email / domain already used by another row → skipped');
+  check(r.status === 'skipped' && r.error === 'This email is already in the list for Swiggy — one email per company', 'email / domain already used by another row → skipped');
   await Job.deleteMany({});
 }
 {
@@ -365,7 +365,7 @@ const missWeb = (extra = {}) => (path, body) => {
   tavilyHandler = missWeb();
   domainAnswer = () => ({ domain: null, reason: 'none' });
   const r = await finder.findEmail(job);
-  check(r.status === 'not_found' && r.error === 'Company ki official website nahi mili' && r.trace.credits === 2 && gCalls.length === 1, 'B: everything misses → "website nahi mili" after 2 credits, 1 Groq call');
+  check(r.status === 'not_found' && r.error === 'Official company website not found' && r.trace.credits === 2 && gCalls.length === 1, 'B: everything misses → "website not found" after 2 credits, 1 Groq call');
   reset();
   domainAnswer = () => ({ domain: null, reason: 'none' });
   tavilyHandler = missWeb();
@@ -442,7 +442,7 @@ const st = async (company) => (await Job.findOne({ user: userId, company }).lean
   await fw.enqueue(userId);
   await waitFor(async () => (await Job.countDocuments({ user: userId, status: 'pending' })) === 3);
   await sleep(150);
-  check(tCalls.length === 1 && (await Job.find({ user: userId }).lean()).every((j) => j.error === 'Tavily ki is mahine ki free limit poori — email khud daalo ya agle mahine'), 'Tavily 432 (plan limit) → 1 call, worker paused, all rows get the limit message');
+  check(tCalls.length === 1 && (await Job.find({ user: userId }).lean()).every((j) => j.error === 'Tavily monthly free limit used up — add the email yourself or wait for next month'), 'Tavily 432 (plan limit) → 1 call, worker paused, all rows get the limit message');
   fw.__resetFindWorker();
   reset();
   tavilyHandler = () => json(401, { detail: { error: 'Unauthorized: missing or invalid API key.' } });
@@ -450,7 +450,7 @@ const st = async (company) => (await Job.findOne({ user: userId, company }).lean
   await fw.enqueue(userId);
   await waitFor(async () => (await Job.countDocuments({ user: userId, status: 'pending' })) === 3);
   await sleep(150);
-  check(tCalls.length === 1 && (await Job.find({ user: userId }).lean()).every((j) => j.error.includes('TAVILY_API_KEY galat hai')), 'Tavily 401 → "TAVILY_API_KEY galat hai" on every queued row, 1 call');
+  check(tCalls.length === 1 && (await Job.find({ user: userId }).lean()).every((j) => j.error.includes('TAVILY_API_KEY is wrong')), 'Tavily 401 → "TAVILY_API_KEY is wrong" on every queued row, 1 call');
   await Job.deleteMany({});
 }
 {
@@ -481,7 +481,7 @@ const st = async (company) => (await Job.findOne({ user: userId, company }).lean
     await Job.deleteMany({ user: u }); await mongoose.disconnect();`;
   const out = spawnSync('node', ['--input-type=module', '-e', code], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8', env: { ...process.env, TAVILY_API_KEY: '' } });
   const o = JSON.parse(out.stdout.trim().split('\n').pop());
-  check(!o.enabled && o.r.started === 0 && o.status === 'pending' && o.error === 'Email finder off hai — backend/.env me TAVILY_API_KEY daalo' && !o.statusEnabled, 'finder off → rows stay pending with the message, no calls');
+  check(!o.enabled && o.r.started === 0 && o.status === 'pending' && o.error === 'Email finder is off — set TAVILY_API_KEY in backend/.env' && !o.statusEnabled, 'finder off → rows stay pending with the message, no calls');
 }
 
 fw.__resetFindWorker();

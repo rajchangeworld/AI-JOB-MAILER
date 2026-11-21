@@ -36,7 +36,7 @@ function snippetOf(body = '') {
   return lines.slice(0, 2).join(' ');
 }
 
-const whoReplied = (t) => t.fromEmail || (t.category === 'bounce' ? 'Email bounce hua' : '');
+const whoReplied = (t) => t.fromEmail || (t.category === 'bounce' ? 'Email bounced' : '');
 
 /** "Gmail last checked 2m ago · Check now" */
 function GmailStatus({ onChecked }) {
@@ -67,8 +67,8 @@ function GmailStatus({ onChecked }) {
     try {
       const r = await api.checkReplies();
       setStatus(r.status);
-      if (r.newReplies) toast.success(r.newReplies === 1 ? '1 naya reply mila' : `${r.newReplies} naye replies mile`);
-      else toast.info('Koi naya reply nahi');
+      if (r.newReplies) toast.success(r.newReplies === 1 ? '1 new reply' : `${r.newReplies} new replies`);
+      else toast.info('No new replies');
       onChecked?.();
     } catch (e) {
       toast.error(e.message);
@@ -83,7 +83,7 @@ function GmailStatus({ onChecked }) {
     return (
       <div className="gmail-status is-off">
         <span className="dot" />
-        Replies OFF — backend/.env me Gmail login (SMTP_USER / SMTP_PASS) daalo
+        Replies OFF — set the Gmail login (SMTP_USER / SMTP_PASS) in backend/.env
       </div>
     );
   }
@@ -91,7 +91,7 @@ function GmailStatus({ onChecked }) {
     ? `Gmail check fail (${status.error})`
     : status.lastCheckAt
       ? `Gmail last checked ${timeAgo(status.lastCheckAt)}`
-      : 'Gmail abhi check nahi hua';
+      : 'Gmail not checked yet';
   return (
     <div className={`gmail-status ${status.error ? 'is-error' : ''}`} role="status">
       <span className="dot" />
@@ -429,7 +429,7 @@ function ThreadView({ id }) {
             <Icon name="sparkles" size={14} /> AI summary
           </div>
           <p className="ai-card__summary faint">
-            AI ne abhi ye reply classify nahi kiya (Groq limit / error) — thodi der me apne aap ho jayega.
+            AI has not classified this reply yet (Groq limit / error) — it will happen on its own shortly.
           </p>
         </section>
       ) : (
@@ -467,8 +467,8 @@ function ThreadView({ id }) {
         <section className="bounce-note" aria-label="Bounce">
           <Icon name="alert" size={18} />
           <div>
-            <strong>Ye email deliver nahi hua</strong> — Gmail ke mutabik ye address exist nahi karta, isliye reply ka
-            option nahi hai. <Link to="/app/companies">Companies</Link> par is row ka sahi email daal ke Retry karo.
+            <strong>This email was not delivered</strong> — Gmail says this address does not exist, so there is no
+            reply option. Add the correct email for this row on <Link to="/app/companies">Companies</Link> and Retry.
           </div>
         </section>
       ) : (
@@ -484,7 +484,7 @@ function ThreadView({ id }) {
             {testMode && (
               <span
                 className="mode-badge mode-badge--test"
-                data-tip={`TEST mode: reply ${queue.testTo} par jayega, company ko nahi`}
+                data-tip={`TEST mode: the reply goes to ${queue.testTo}, not to the company`}
                 data-tip-pos="bottom-end"
               >
                 <span className="dot" />
@@ -505,7 +505,7 @@ function ThreadView({ id }) {
           />
           {needsFill && (
             <div className="reply-box__warn" role="note">
-              <strong>[fill this]</strong> wali jagah apni info se bharo (CTC, notice period…) — tab tak Send band hai.
+              Replace <strong>[fill this]</strong> with your info (CTC, notice period…) — Send stays off until then.
             </div>
           )}
           <div className="reply-box__foot">
@@ -544,7 +544,7 @@ function Message({ message: m, thread, profile, original }) {
           <span className="msg__name">{name}</span>
           {addr && <span className="msg__addr">{addr}</span>}
           {mine && m.sentMode === 'test' && (
-            <span className="tag tone-warning msg__tag" data-tip="TEST mode me SEND_TEST_TO par gaya — company ko nahi">
+            <span className="tag tone-warning msg__tag" data-tip="TEST mode: went to SEND_TEST_TO — not to the company">
               TEST
             </span>
           )}

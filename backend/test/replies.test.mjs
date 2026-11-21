@@ -384,7 +384,7 @@ try {
   check(tB?.category === 'positive' && String(tB.user) === String(uB), 'Spam folder scanned → user B gets their own thread');
   check(!(await threadOf(J4)) && !(await threadOf(J6)), 'no thread for the too-late fallback or the TEST-send fallback');
   const j3 = await Job.findById(J3._id).lean();
-  check(j3.status === 'failed' && j3.error === rw.BOUNCE_ERROR && j3.bouncedAt instanceof Date && j3.replyCategory === 'bounce', 'bounced job → failed + "Email bounce hua…" + bouncedAt');
+  check(j3.status === 'failed' && j3.error === rw.BOUNCE_ERROR && j3.bouncedAt instanceof Date && j3.replyCategory === 'bounce', 'bounced job → failed + "Email bounced…" + bouncedAt');
   check((await Job.findById(J5._id).lean()).status === 'sent', 'a "Delay" notice does not fail the job');
   const j1 = await Job.findById(J1._id).lean();
   check(j1.hasReply && j1.replyCategory === 'interview' && String(j1.replyThreadId) === String(t1._id), 'job gets hasReply, replyCategory, replyThreadId');

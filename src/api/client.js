@@ -76,7 +76,7 @@ export function createClient(fetchImpl, base = API_BASE) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const fallback =
-        res.status === 429 ? 'Too many tries — thodi der baad try karo' : `Request failed (${res.status})`;
+        res.status === 429 ? 'Too many tries — try again in a bit' : `Request failed (${res.status})`;
       throw new ApiError(data.message || fallback, res.status, data.details);
     }
     return data;
@@ -126,7 +126,7 @@ export function createClient(fetchImpl, base = API_BASE) {
       } catch (e) {
         if (e.status === 0) throw e; // offline: keep the session, just fail this call
         expire();
-        throw new ApiError('Session khatam — dobara login karo', 401, { code: 'SESSION_EXPIRED' });
+        throw new ApiError('Session expired — please log in again', 401, { code: 'SESSION_EXPIRED' });
       }
       const retry = await send(path, opts);
       if (retry.status === 401) expire();

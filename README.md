@@ -78,7 +78,7 @@ The refresh token is an httpOnly cookie, so every request uses `credentials: 'in
 - Every request sends `credentials: 'include'` and `Authorization: Bearer <token>`.
 - On `401` with `details.code` `TOKEN_EXPIRED` or `NO_TOKEN`, the client calls `POST /auth/refresh` **once**
   (parallel requests share one refresh) and retries. If the refresh fails, you're logged out, sent to
-  `/login?next=<page>`, and see the toast "Session khatam — dobara login karo". `TOKEN_INVALID` /
+  `/login?next=<page>`, and see the toast "Session expired — please log in again". `TOKEN_INVALID` /
   `REFRESH_INVALID` log you out directly.
 - **App start:** a full-screen splash shows while `/auth/refresh` and `GET /profile` run. A logged-in user
   never sees the login page flash.

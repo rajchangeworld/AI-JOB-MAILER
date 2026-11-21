@@ -42,7 +42,7 @@ export const senderMismatch = (profile) => {
 
 /**
  * Reply-To for my emails, or null. Default: NONE — replies must come back to SMTP_USER, the only inbox the Replies
- * feature reads. Only when the user opts in (Profile → "Reply-To me Profile email lagao") and senderEmail differs.
+ * feature reads. Only when the user opts in (Profile → "Use my Profile email as Reply-To") and senderEmail differs.
  */
 export const replyToFor = (profile) =>
   profile?.replyToProfileEmail && senderMismatch(profile) ? profile.senderEmail.trim().toLowerCase() : null;

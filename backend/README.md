@@ -148,7 +148,7 @@ Base URL `http://localhost:<PORT>/api` (or `/api` through the Vite proxy). 🔒 
 | POST | `/auth/logout` | (cookie) | `{ ok: true }`, ends this session, clears the cookie |
 | POST | `/auth/logout-all` 🔒 | | `{ ok: true }`, ends every session |
 | GET | `/auth/me` 🔒 | | `{ user }` |
-| POST | `/auth/forgot-password` | `{ email }` | always `{ ok: true, message: "Agar ye email registered hai to reset link bhej diya gaya hai" }` |
+| POST | `/auth/forgot-password` | `{ email }` | always `{ ok: true, message: "If this email is registered, a reset link has been sent" }` |
 | POST | `/auth/reset-password` | `{ token, password }` | `{ user, accessToken }` + cookie |
 | POST | `/auth/change-password` 🔒 | `{ currentPassword, newPassword }` | `{ ok: true, accessToken }` + cookie |
 | GET | `/profile` 🔒 | | `{ profile, profileCompleted }`. The profile is created if missing |
@@ -194,7 +194,7 @@ job = { id, company, email, role /* frontend | backend | mern | react-native */,
 ```
 
 **Row checks** (preview and bulk run the same ones, in this order):
-1. `email` must be valid if given → else `invalid` "Email galat hai". No company name but a company email →
+1. `email` must be valid if given → else `invalid` "Invalid email". No company name but a company email →
    the name comes from the domain (`hr@cred.club` → "Cred"). Personal domains (gmail, yahoo, outlook,
    hotmail, live, icloud, …) don't count.
 2. One company = one email, ever. Matched by normalized name (`Swiggy` / `swiggy pvt ltd` / `Swiggy.com` →
@@ -202,7 +202,7 @@ job = { id, company, email, role /* frontend | backend | mern | react-native */,
    a saved row (any status) → `already_added` (+ `existingStatus`, `existingSentAt`), an earlier row in the
    same request → `duplicate_in_batch`.
 3. `role` is required (`fe`, `react`, `backend`, `node`, `mern`, `full stack`, `rn`, … are understood) →
-   else `invalid` "Role zaroori hai". Checked after duplicates, because fixing the role wouldn't help a duplicate.
+   else `invalid` "Role is required". Checked after duplicates, because fixing the role wouldn't help a duplicate.
 
 `summary = { new, withEmail, withoutEmail, duplicates, alreadyAdded, invalid, roleMissing }`.
 New rows are saved as `pending`, in the order given, at the bottom of the list. A unique index on
@@ -241,7 +241,7 @@ tokens/min). Startup prints `AI drafts: on (model …)` or `AI drafts: OFF`.
 `groq.js` is a plain `fetch` to Groq's OpenAI-compatible endpoint:
 - JSON mode, 30 s timeout. gpt-oss models get `reasoning_effort: "low"`.
 - Per-minute 429 → waits for `retry-after` and retries (3 tries). Daily 429 (TPD / RPD) → `AiLimitError`.
-- 401 → "GROQ_API_KEY galat hai". Unknown model → an error that names it. Invalid JSON → 1 retry.
+- 401 → "GROQ_API_KEY is wrong". Unknown model → an error that names it. Invalid JSON → 1 retry.
 - Logs model, status, ms, tokens and the remaining quota, never the key or the prompts.
 
 `draft.js` holds the prompt and the validation:
@@ -249,12 +249,12 @@ tokens/min). Startup prints `AI drafts: on (model …)` or `AI drafts: OFF`.
 - The system prompt includes an example built from the user's own profile.
 - Each draft is checked: subject 10–80 chars, body 80–170 words (the prompt asks for 90–150), mentions the company, no placeholders, no links or emails outside the profile, no markdown, and project bullets name no technology that isn't in that project's description or the skills.
 - With an empty `about`, the company line must be exactly "I'd love to bring this experience to {company}'s team.", and the body may not praise or describe the company (reputation, known for, leading, products, platform, users, market, …).
-- One `Fix: …` retry, then `pending` with a short Hinglish error.
+- One `Fix: …` retry, then `pending` with a short error message.
 
 `draftWorker.js` is the in-process queue (one server instance):
 - Rows are processed in `order`.
 - A result is saved only if the row is still `drafting` and unchanged, so an edit or delete during drafting wins.
-- Daily limit → pause; the remaining rows wait with "Groq ki aaj ki free limit poori — … (~HH:MM)", and everything resumes on its own after the reset.
+- Daily limit → pause; the remaining rows wait with "Groq daily free limit used up — … (~HH:MM)", and everything resumes on its own after the reset.
 - On startup, rows stuck in `drafting` are queued again. With a key set, rows parked by "AI off" / the daily limit are queued too.
 
 ### Email finder (Tavily + Groq)
@@ -292,8 +292,8 @@ Also:
 **Credits** (`src/services/tavily.js`, per docs.tavily.com):
 - Basic search = 1 credit; extract = 1 per 5 successful URLs.
 - Usage is read from `include_usage` and added to the `AiUsage` collection (`{ month, service: 'tavily', credits }`).
-- 432 / 433 (plan / pay-as-you-go limit), or a month whose budget can't cover another company → the finder pauses until the 1st of next month. Rows wait with "Tavily ki is mahine ki free limit poori — …" and are picked up again automatically.
-- 401 → "TAVILY_API_KEY galat hai".
+- 432 / 433 (plan / pay-as-you-go limit), or a month whose budget can't cover another company → the finder pauses until the 1st of next month. Rows wait with "Tavily monthly free limit used up — …" and are picked up again automatically.
+- 401 → "TAVILY_API_KEY is wrong".
 
 `src/services/findWorker.js` is the in-process queue, the same pattern as the draft queue. Rows stuck in `finding` are queued again on startup.
 
@@ -309,7 +309,7 @@ with the Profile resume attached. A queue survives a restart.
 - **Startup:** runs Gmail `verify()` and logs `Gmail sending: on (TEST → x***@y)` / `on (LIVE)` / `OFF — …`. Emails in logs are masked.
 - **Before each email** the row is re-checked; if that company, email or domain already got a **live** email, it becomes `skipped`.
 - **A row that was mid-send when the server stopped** becomes `failed` ("check Gmail's Sent folder"). It is **never resent automatically**.
-- **No Reply-To by default:** company replies come back to `SMTP_USER`, the only inbox the Replies feature reads. If the Profile's sender email differs, the Profile page and the send dialog say so, and the user can opt in to "Reply-To me Profile email lagao" (`replyToProfileEmail`, default off). Replies to that address do NOT show in the app.
+- **No Reply-To by default:** company replies come back to `SMTP_USER`, the only inbox the Replies feature reads. If the Profile's sender email differs, the Profile page and the send dialog say so, and the user can opt in to "Use my Profile email as Reply-To" (`replyToProfileEmail`, default off). Replies to that address do NOT show in the app.
 - **`SEND_GAP_SECONDS_OVERRIDE`** (fast gaps) works only in TEST mode. `SMTP_FAKE=1` (tests) uses a local fake transport, so nothing is sent.
 
 | Method | Path | Body | Success |
@@ -324,7 +324,7 @@ with the Profile resume attached. A queue survives a restart.
 **Errors:**
 - **Wrong App Password (535):** the row goes back to `queued` and sending pauses (`smtp_auth`).
 - **Gmail limit (550 5.4.5 / 421 4.7.x):** the row goes back to `queued` and sending pauses for 24h.
-- **Recipient rejected (550 5.1.1 / 553):** the row becomes `failed` ("Ye email address exist nahi karta") and the queue continues.
+- **Recipient rejected (550 5.1.1 / 553):** the row becomes `failed` ("This email address does not exist") and the queue continues.
 - **Network:** retried at the next gap, then `failed` after 2 attempts.
 
 Each email stores `messageId` (for replies), `sentAt` and `sentMode`.
@@ -351,8 +351,8 @@ been sent yet.
 
 **What happens:** a matched reply becomes a `Thread` (one per job, starting with my original email) with `Message`s
 (their replies + mine). Groq classifies it as `interview` / `positive` / `need_info` / `rejected` / `auto_reply`
-with a summary, next step and deadline. A **bounce** (no AI) marks the job `failed` — "Email bounce hua — ye address
-exist nahi karta". When Groq's daily limit is used up, the reply is stored as `unclassified` and classified later.
+with a summary, next step and deadline. A **bounce** (no AI) marks the job `failed` — "Email bounced — this address
+does not exist". When Groq's daily limit is used up, the reply is stored as `unclassified` and classified later.
 A "Delay" notice from Gmail is ignored.
 
 | Method | Path | Body | Success |
@@ -377,16 +377,16 @@ Every error is JSON: `{ message, details? }`.
 | Status | When | `details` |
 |---|---|---|
 | 400 | Validation, bad upload, bad JSON, invalid / expired reset link | Field errors, e.g. `{ email: '…' }`, `{ password: '…' }`, `{ currentPassword: '…' }`, `{ resume: '…' }` |
-| 401 | Wrong email or password: always `"Email ya password galat hai"` | none |
+| 401 | Wrong email or password: always `"Wrong email or password"` | none |
 | 401 | Access token missing / expired / invalid, or user deleted | `{ code: 'NO_TOKEN' \| 'TOKEN_EXPIRED' \| 'TOKEN_INVALID' }` |
 | 401 | Refresh cookie missing, revoked, expired or reused | `{ code: 'REFRESH_INVALID' }` (the cookie is cleared) |
 | 404 | Unknown route, no resume yet | |
-| 409 | Email already registered: `"Ye email pehle se registered hai — login karo"` | |
+| 409 | Email already registered: `"This email is already registered — please log in"` | |
 | 413 | JSON body over 1 MB | |
-| 429 | Rate limit: `"Bahut zyada try kiye — …"` | |
+| 429 | Rate limit: `"Too many attempts — …"` | |
 | 500 | Unexpected error: details are hidden in production and logged on the server | |
 
-Uploads over 5 MB return `400 "Resume 5 MB se chhota hona chahiye"`.
+Uploads over 5 MB return `400 "Resume must be smaller than 5 MB"`.
 
 **Rate limits (per IP):**
 - `signup` + `login` together: 10 **failed** attempts per 15 minutes. Successful logins don't count, so

@@ -46,29 +46,29 @@ RULES:
 
 OUTPUT: valid JSON only: {"subject": "...", "body": "..."}`;
 
-export const AI_OFF_MESSAGE = 'AI off hai — backend/.env me GROQ_API_KEY daalo';
-const LIMIT_PREFIX = 'Groq ki aaj ki free limit poori';
+export const AI_OFF_MESSAGE = 'AI is off — set GROQ_API_KEY in backend/.env';
+const LIMIT_PREFIX = 'Groq daily free limit used up';
 export const isLimitMessage = (text) => String(text || '').startsWith(LIMIT_PREFIX);
 
 const hhmm = (date) => new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-export const limitMessage = (resetAt) => `${LIMIT_PREFIX} — reset ke baad apne aap banega (~${hhmm(resetAt)})`;
+export const limitMessage = (resetAt) => `${LIMIT_PREFIX} — drafts resume on their own after the reset (~${hhmm(resetAt)})`;
 
 export class DraftInvalidError extends AiError {
   constructor(problems) {
-    super('AI ka draft rules par fit nahi hua', 'INVALID', { problems });
+    super('The AI draft did not pass the rules', 'INVALID', { problems });
     this.name = 'DraftInvalidError';
   }
 }
 
-/** Short Hinglish message stored in job.error */
+/** Short readable message stored in job.error */
 export function draftErrorMessage(err) {
   if (err instanceof AiLimitError) return limitMessage(err.resetAt);
   if (err?.code === 'AI_OFF') return AI_OFF_MESSAGE;
-  if (err instanceof AiAuthError) return 'Draft nahi bana: GROQ_API_KEY galat hai — backend/.env check karo';
-  if (err instanceof AiFormatError) return 'Draft nahi bana: AI ne galat format diya — dobara try karo';
-  if (err instanceof DraftInvalidError) return 'Draft nahi bana: AI ka draft rules par fit nahi hua — dobara try karo';
-  if (err instanceof AiError) return `Draft nahi bana: ${err.message}`;
-  return 'Draft nahi bana: kuch gadbad hui — dobara try karo';
+  if (err instanceof AiAuthError) return 'Could not write the draft: GROQ_API_KEY is wrong — check backend/.env';
+  if (err instanceof AiFormatError) return 'Could not write the draft: AI returned the wrong format — try again';
+  if (err instanceof DraftInvalidError) return 'Could not write the draft: the AI draft did not pass the rules — try again';
+  if (err instanceof AiError) return `Could not write the draft: ${err.message}`;
+  return 'Could not write the draft: something went wrong — try again';
 }
 
 // ---------------------------------------------------------------- input
@@ -339,8 +339,8 @@ export function validateDraft({ subject, body }, { company, about = '', profile 
  */
 export async function buildDraft(job, profile) {
   const input = draftInput(job, profile);
-  if (!input.profile.fullName) throw new AiError('Profile me naam nahi hai — pehle Profile bharo', 'PROFILE');
-  if (!ROLE_TITLES[input.role]) throw new AiError('Role chuno (frontend, backend, mern, react-native)', 'ROLE');
+  if (!input.profile.fullName) throw new AiError('Your Profile has no name — fill in the Profile first', 'PROFILE');
+  if (!ROLE_TITLES[input.role]) throw new AiError('Choose a role (frontend, backend, mern, react-native)', 'ROLE');
 
   const system = systemPrompt(input.profile);
   let messages = [{ role: 'user', content: JSON.stringify(input) }];

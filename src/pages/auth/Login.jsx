@@ -90,7 +90,7 @@ export default function Login() {
           {submitting && <Spinner />} {submitting ? 'Logging in…' : 'Log in'}
         </button>
         <p className="auth__note">
-          <span aria-hidden="true">🔒</span> Aap 30 din tak logged in rahoge
+          <span aria-hidden="true">🔒</span> You stay logged in for 30 days
         </p>
       </form>
     </AuthLayout>

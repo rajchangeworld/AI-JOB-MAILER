@@ -10,9 +10,9 @@ import { AiError } from './groq.js';
 import { findEmail } from './emailFinder.js';
 import { enqueue as enqueueDraft } from './draftWorker.js';
 
-export const FINDER_OFF_MESSAGE = 'Email finder off hai — backend/.env me TAVILY_API_KEY daalo';
-export const TAVILY_LIMIT_MESSAGE = 'Tavily ki is mahine ki free limit poori — email khud daalo ya agle mahine';
-const AUTH_MESSAGE = 'Email dhoondte waqt dikkat: TAVILY_API_KEY galat hai — backend/.env check karo';
+export const FINDER_OFF_MESSAGE = 'Email finder is off — set TAVILY_API_KEY in backend/.env';
+export const TAVILY_LIMIT_MESSAGE = 'Tavily monthly free limit used up — add the email yourself or wait for next month';
+const AUTH_MESSAGE = 'Problem finding the email: TAVILY_API_KEY is wrong — check backend/.env';
 
 /** Emits 'result' { jobId, userId, result } after every company (tests / debugging) */
 export const findEvents = new EventEmitter();
@@ -88,7 +88,7 @@ async function settle(job, set) {
 }
 
 const shortError = (err) =>
-  `Email dhoondte waqt dikkat: ${err instanceof TavilyError || err instanceof AiError ? err.message : 'kuch gadbad hui'} — dobara try karo`;
+  `Problem finding the email: ${err instanceof TavilyError || err instanceof AiError ? err.message : 'something went wrong'} — try again`;
 
 async function findOne({ id, userId }) {
   const job = await Job.findOne({ _id: id, user: userId });

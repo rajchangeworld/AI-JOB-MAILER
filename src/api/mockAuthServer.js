@@ -173,11 +173,11 @@ async function login({ email, password }) {
   const user = findUser((u) => u.email === normalized);
   const recent = (user?.failedLogins || []).filter((t) => Date.now() - t < LOGIN_WINDOW_MS);
   if (recent.length >= LOGIN_MAX_FAILS) {
-    return fail(429, 'Bahut zyada galat tries — 10 minute baad dobara try karo');
+    return fail(429, 'Too many wrong attempts — try again in 10 minutes');
   }
   if (!user || !checkPassword(user, password)) {
     if (user) updateUser(user.id, { failedLogins: [...recent, Date.now()] });
-    return fail(401, 'Email ya password galat hai');
+    return fail(401, 'Wrong email or password');
   }
   updateUser(user.id, { failedLogins: [] });
   return json(200, { user: publicUser(user), accessToken: startSession(user) });

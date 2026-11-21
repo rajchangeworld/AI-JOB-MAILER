@@ -87,7 +87,7 @@ export function restoreBackup(envPath, backupPath) {
   fs.chmodSync(envPath, 0o600);
 }
 
-/** nodemailer verify() error → { kind, text } in Hinglish. Never includes the raw server text (no user / password echo). */
+/** nodemailer verify() error → { kind, text } in plain English. Never includes the raw server text (no user / password echo). */
 export function smtpErrorText(err) {
   const code = err?.code || '';
   const rc = Number(err?.responseCode) || 0;
@@ -95,23 +95,23 @@ export function smtpErrorText(err) {
   if (rc === 534 && /5\.7\.9|application-specific password/i.test(msg)) {
     return {
       kind: 'need_app_password',
-      text: `Gmail ne normal password reject kiya — App Password chahiye. 2-Step Verification on karo, phir ${APP_PASSWORD_URL} par naya banao.`,
+      text: `Gmail rejected the normal password — an App Password is needed. Turn on 2-Step Verification, then create one at ${APP_PASSWORD_URL}.`,
     };
   }
   if (rc === 534 && /5\.7\.14|web browser/i.test(msg)) {
     return {
       kind: 'blocked',
-      text: 'Google ne sign-in block kiya (security check) — browser me is Gmail se login karke security alert "Yes, it was me" karo, phir dobara try karo.',
+      text: 'Google blocked the sign-in (security check) — log in to this Gmail in a browser, answer the security alert with "Yes, it was me", then try again.',
     };
   }
   if (code === 'EAUTH' || rc === 535 || /5\.7\.8|BadCredentials|not accepted/i.test(msg)) {
     return {
       kind: 'auth',
-      text: `Gmail login fail — App Password galat hai, ya wo is Gmail address ka nahi hai. Agar ${APP_PASSWORD_URL} khulta hi nahi, to pehle 2-Step Verification on karo.`,
+      text: `Gmail login failed — the App Password is wrong, or it belongs to a different Gmail address. If ${APP_PASSWORD_URL} does not open, turn on 2-Step Verification first.`,
     };
   }
   if (['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'ENOTFOUND', 'EDNS', 'ECONNREFUSED', 'ECONNRESET'].includes(code) || /timeout|getaddrinfo|ECONN/i.test(msg)) {
-    return { kind: 'network', text: `Gmail server tak pahunch nahi paaye (${code || 'network'}) — internet / firewall / VPN check karo (port 465).` };
+    return { kind: 'network', text: `Could not reach the Gmail server (${code || 'network'}) — check internet / firewall / VPN (port 465).` };
   }
-  return { kind: 'other', text: `Gmail login check fail hua (${code || rc || 'unknown'}) — thodi der baad dobara try karo.` };
+  return { kind: 'other', text: `Gmail login check failed (${code || rc || 'unknown'}) — try again in a bit.` };
 }

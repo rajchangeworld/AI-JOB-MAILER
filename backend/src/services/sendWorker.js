@@ -18,15 +18,15 @@ const DAY = 24 * 60 * 60_000;
 const MAX_ATTEMPTS = 2;
 
 export const SEND_MESSAGES = {
-  smtpAuth: 'Gmail App Password galat hai — backend/.env check karo',
-  recipient: 'Ye email address exist nahi karta',
-  crashed: 'Server band hua jab ye email ja raha tha — Gmail ke Sent folder me check karo, phir Retry ya chhod do',
-  noResume: 'Pehle Profile me resume upload karo',
-  noEmail: 'Email address nahi hai — Edit karke daalo',
-  noDraft: 'Draft khaali hai — Regenerate karo',
-  duplicate: (company) => `Is company ko pehle hi email ja chuka hai (${company}) — ek company ek email`,
-  sendingOff: 'Gmail sending OFF hai — SMTP_USER / SMTP_PASS check karo (node backend/scripts/check-env.mjs)',
-  noTestTo: 'TEST mode me SEND_TEST_TO zaroori hai — backend/.env me daalo',
+  smtpAuth: 'Gmail App Password is wrong — check backend/.env',
+  recipient: 'This email address does not exist',
+  crashed: 'The server stopped while this email was being sent — check the Gmail Sent folder, then Retry or leave it',
+  noResume: 'Upload a resume in Profile first',
+  noEmail: 'No email address — add one with Edit',
+  noDraft: 'Draft is empty — Regenerate it',
+  duplicate: (company) => `This company already got an email (${company}) — one email per company`,
+  sendingOff: 'Gmail sending is OFF — check SMTP_USER / SMTP_PASS (node backend/scripts/check-env.mjs)',
+  noTestTo: 'TEST mode needs SEND_TEST_TO — set it in backend/.env',
 };
 
 // Swappable for unit tests: fake clock, fake SMTP
@@ -63,14 +63,16 @@ export const gapMs = (profile) =>
 const dailyLimitOf = (profile) => profile?.dailyLimit || 400;
 
 /**
- * Everything that left Gmail in this mode in the last 24h, oldest first → [{ sentAt }]:
- * application emails (also ones that bounced later) + replies written in the Replies inbox
+ * Everything that left Gmail in the last 24h, oldest first → [{ sentAt }]: application emails (also ones that
+ * bounced later) + replies written in the Replies inbox. TEST and LIVE sends both count — they go out through the
+ * same Gmail account, so switching modes never resets the daily limit.
  */
+const SENT_MODES = { $in: ['test', 'live'] };
 async function sentInWindow(userId, now) {
   const since = new Date(now - DAY);
   const [jobs, replies] = await Promise.all([
-    Job.find({ user: userId, sentMode: env.SEND_MODE, sentAt: { $gt: since } }).select('sentAt').lean(),
-    Message.find({ user: userId, direction: 'out', kind: 'reply', sentMode: env.SEND_MODE, date: { $gt: since } }).select('date').lean(),
+    Job.find({ user: userId, sentMode: SENT_MODES, sentAt: { $gt: since } }).select('sentAt').lean(),
+    Message.find({ user: userId, direction: 'out', kind: 'reply', sentMode: SENT_MODES, date: { $gt: since } }).select('date').lean(),
   ]);
   return [...jobs.map((j) => ({ sentAt: j.sentAt })), ...replies.map((m) => ({ sentAt: m.date }))].sort((a, b) => a.sentAt - b.sentAt);
 }
@@ -229,7 +231,7 @@ async function handleSendError(job, err, userId, profile) {
     if (attempts >= MAX_ATTEMPTS) {
       await Job.updateOne(
         { _id: job._id, status: 'sending' },
-        { $set: { status: 'failed', error: `Email nahi gaya (${err?.code || 'network'}) — Retry karo`, lastSendError: detail, sendAttempts: attempts } },
+        { $set: { status: 'failed', error: `Email not sent (${err?.code || 'network'}) — Retry`, lastSendError: detail, sendAttempts: attempts } },
       );
     } else {
       await backToQueue({ sendAttempts: attempts });
@@ -292,8 +294,8 @@ const sendableFilter = (userId) => ({ user: userId, status: 'drafted', email: { 
 /** senderEmail ≠ SMTP_USER → where company replies will land (send dialog + Profile page use the same words) */
 export function replyRoutingWarnings(status) {
   if (!status.senderMismatch) return [];
-  if (status.replyTo) return [`Reply-To ON: companies ke reply ${status.replyTo} par jayenge — wo app me NAHI dikhenge`];
-  return [`Companies ke reply SMTP_USER (${status.from}) par aayenge — app wahi inbox padhta hai`];
+  if (status.replyTo) return [`Reply-To ON: company replies will go to ${status.replyTo} — they will NOT show in the app`];
+  return [`Company replies will come to SMTP_USER (${status.from}) — the app reads that inbox`];
 }
 
 /** What "Send all drafts" would do — for the confirm dialog */
@@ -317,12 +319,12 @@ export async function previewSend(userId, { includeLow = false } = {}) {
   const warnings = [];
   if (!status.sendingEnabled) warnings.push(status.smtpReason === 'no_test_to' ? SEND_MESSAGES.noTestTo : SEND_MESSAGES.sendingOff);
   if (!status.hasResume) warnings.push(SEND_MESSAGES.noResume);
-  if (env.SEND_MODE === 'test') warnings.push(`TEST mode — saare emails ${status.testTo} par jayenge, companies ko nahi`);
-  if (stale) warnings.push(`${stale} draft${stale === 1 ? '' : 's'} me role/info badla hai — Regenerate karo ya aise hi bhejo`);
+  if (env.SEND_MODE === 'test') warnings.push(`TEST mode — all emails go to ${status.testTo}, not to companies`);
+  if (stale) warnings.push(`${stale} draft${stale === 1 ? '' : 's'}: role/info changed — Regenerate, or send as is`);
   warnings.push(...replyRoutingWarnings(status));
-  if (total > status.remainingToday) warnings.push(`Aaj sirf ${status.remainingToday} aur ja sakte hain (daily limit) — baaki agle 24 ghante me apne aap`);
-  if (drafted > sendable.length) warnings.push(`${drafted - sendable.length} drafts me email/subject/body nahi hai — wo skip honge`);
-  if (already) warnings.push(`${already} pehle se queue me hain — naye unke baad jayenge`);
+  if (total > status.remainingToday) warnings.push(`Only ${status.remainingToday} more can go today (daily limit) — the rest go out on their own over the next 24 hours`);
+  if (drafted > sendable.length) warnings.push(`${drafted - sendable.length} drafts are missing an email/subject/body — they will be skipped`);
+  if (already) warnings.push(`${already} already queued — the new ones go after them`);
 
   return { drafted, willQueue, lowConfidence, stale, notFound, remainingToday: status.remainingToday, gapMinutes: status.gapMinutes, etaMinutes, mode: env.SEND_MODE, testTo: status.testTo, warnings };
 }
@@ -363,9 +365,9 @@ export async function resumeQueue(userId) {
     if (q.pausedReason === 'daily_limit') {
       const profile = await Profile.findOne({ user: userId }).lean();
       const window = await sentInWindow(userId, now);
-      if (window.length >= dailyLimitOf(profile)) throw ApiError.conflict(`Daily limit abhi bhi poori hai — ~${fmtTime(window[0].sentAt.getTime() + DAY)} ke baad apne aap chalega`);
+      if (window.length >= dailyLimitOf(profile)) throw ApiError.conflict(`Daily limit still used up — resumes on its own after ~${fmtTime(window[0].sentAt.getTime() + DAY)}`);
     } else if (q.pausedReason === 'gmail_limit' && q.pausedUntil && q.pausedUntil.getTime() > now) {
-      throw ApiError.conflict(`Gmail ne sending limit lagayi hai — ~${fmtTime(q.pausedUntil)} ke baad apne aap chalega`);
+      throw ApiError.conflict(`Gmail has limited sending — resumes on its own after ~${fmtTime(q.pausedUntil)}`);
     } else if (q.pausedReason === 'smtp_auth') {
       if (!(await checkSmtp()).ok) throw ApiError.conflict(SEND_MESSAGES.smtpAuth);
     } else if (q.pausedReason === 'no_resume') {
@@ -379,7 +381,7 @@ export async function resumeQueue(userId) {
 
 /**
  * One email outside the queue — a reply written in the Replies inbox. Same Gmail account, same rolling daily
- * limit (it counts toward it), no gap. → nodemailer info. Errors become short Hinglish ApiErrors.
+ * limit (it counts toward it), no gap. → nodemailer info. Errors become short readable ApiErrors.
  */
 export async function sendDirect(userId, message) {
   if (!smtp.ok) throw new ApiError(503, smtp.reason === 'no_test_to' ? SEND_MESSAGES.noTestTo : SEND_MESSAGES.sendingOff);
@@ -387,7 +389,7 @@ export async function sendDirect(userId, message) {
   const profile = await Profile.findOne({ user: userId }).lean();
   const window = await sentInWindow(userId, now);
   if (window.length >= dailyLimitOf(profile)) {
-    throw ApiError.conflict(`Aaj ki limit (${dailyLimitOf(profile)}) poori — ~${fmtTime(window[0].sentAt.getTime() + DAY)} ke baad bhejo`);
+    throw ApiError.conflict(`Daily limit (${dailyLimitOf(profile)}) used up — send after ~${fmtTime(window[0].sentAt.getTime() + DAY)}`);
   }
   try {
     return await deps.send(message);
@@ -398,16 +400,16 @@ export async function sendDirect(userId, message) {
       smtp = { ok: false, reason: 'auth', message: 'Gmail login failed' };
       throw new ApiError(503, SEND_MESSAGES.smtpAuth);
     }
-    if (kind === 'gmail_limit') throw new ApiError(503, 'Gmail ne sending limit lagayi hai — kuch ghante baad bhejo');
+    if (kind === 'gmail_limit') throw new ApiError(503, 'Gmail has limited sending — send again in a few hours');
     if (kind === 'recipient') throw new ApiError(502, SEND_MESSAGES.recipient);
-    throw new ApiError(502, `Reply nahi gaya (${err?.code || 'network'}) — dobara try karo`);
+    throw new ApiError(502, `Reply not sent (${err?.code || 'network'}) — try again`);
   }
 }
 
 /** queued → drafted */
 export async function cancelQueued(job) {
   const r = await Job.findOneAndUpdate({ _id: job._id, user: job.user, status: 'queued' }, { $set: { status: 'drafted' }, $unset: { queuedAt: 1 } }, { returnDocument: 'after' });
-  if (!r) throw ApiError.conflict(job.status === 'sending' ? 'Abhi bheja ja raha hai — cancel nahi ho sakta' : 'Sirf queue wali email cancel hoti hai');
+  if (!r) throw ApiError.conflict(job.status === 'sending' ? 'Being sent right now — cannot cancel' : 'Only queued emails can be cancelled');
   return r;
 }
 
@@ -418,7 +420,7 @@ export async function retryFailed(job) {
     { $set: { status: 'queued', queuedAt: new Date(deps.now()), error: '', lastSendError: '', sendAttempts: 0 } },
     { returnDocument: 'after' },
   );
-  if (!r) throw ApiError.conflict('Sirf failed email dobara bheji ja sakti hai');
+  if (!r) throw ApiError.conflict('Only failed emails can be retried');
   deps.kick();
   return r;
 }

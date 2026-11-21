@@ -223,7 +223,7 @@ export async function draftNow(job) {
     },
     { returnDocument: 'after' },
   );
-  if (!updated) throw ApiError.conflict('Is beech row badal gayi — dobara Regenerate karo');
+  if (!updated) throw ApiError.conflict('The row changed in the meantime — Regenerate again');
   return updated;
 }
 

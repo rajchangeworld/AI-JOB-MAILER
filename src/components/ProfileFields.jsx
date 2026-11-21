@@ -120,11 +120,11 @@ export function ReplyRoutingField({ form, set, queue, savedSender, idPrefix = 'p
             checked={form.replyToProfileEmail}
             onChange={(e) => set('replyToProfileEmail')(e.target.checked)}
           />
-          Reply-To me Profile email lagao
+          Use my Profile email as Reply-To
         </label>
         <span className="reply-routing__note">
-          Default off. On karne par companies ke reply {typed || 'aapke Profile email'} par jayenge — wo reply app ke
-          Replies me <strong>NAHI</strong> dikhenge (app sirf SMTP_USER ka inbox padhta hai).
+          Default off. When on, company replies go to {typed || 'your Profile email'} — those replies will
+          <strong>NOT</strong> show in Replies (the app only reads the SMTP_USER inbox).
         </span>
       </div>
     </div>
@@ -149,7 +149,7 @@ export function BasicFields({ form, set, errors, idPrefix = 'pf' }) {
         label="Sender Gmail"
         required
         error={errors.senderEmail}
-        hint="Emails SMTP_USER se jaate hain; ye naam/email sirf signature ke liye hai"
+        hint="Emails are sent from SMTP_USER; this name/email is only used for the signature"
       >
         <input
           id={id('senderEmail')}
@@ -349,9 +349,9 @@ export function SendingFields({ form, set, errors, idPrefix = 'pf' }) {
   const limit = Number(form.dailyLimit);
   const limitHint =
     limit > DAILY_LIMIT_DANGER
-      ? { tone: 'error', text: `Gmail limit (${DAILY_LIMIT_MAX}) ke bahut paas — account block ho sakta hai` }
+      ? { tone: 'error', text: `Very close to the Gmail limit (${DAILY_LIMIT_MAX}) — the account may get blocked` }
       : limit > DAILY_LIMIT_WARMUP
-        ? { tone: 'warn', text: 'Naye Gmail ke liye pehle 50–100/day se warm-up karo' }
+        ? { tone: 'warn', text: 'For a new Gmail, warm up with 50–100/day first' }
         : { tone: '', text: `Max ${DAILY_LIMIT_MAX} — Gmail's limit for personal accounts (rolling 24 hours)` };
 
   return (

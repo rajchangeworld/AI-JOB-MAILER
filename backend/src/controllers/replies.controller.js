@@ -64,7 +64,7 @@ const unreadCount = (userId) => Thread.countDocuments({ user: userId, unread: tr
 
 async function ownThread(req) {
   const t = isObjectId(req.params.id) ? await Thread.findOne({ _id: req.params.id, user: req.user._id }) : null;
-  if (!t) throw ApiError.notFound('Conversation nahi mili');
+  if (!t) throw ApiError.notFound('Conversation not found');
   return t;
 }
 
@@ -131,20 +131,20 @@ export async function archiveThread(req, res) {
 function aiDraftError(err) {
   if (err instanceof AiLimitError) return new ApiError(503, limitMessage(err.resetAt));
   if (err?.code === 'AI_OFF') return new ApiError(503, AI_OFF_MESSAGE);
-  if (err instanceof AiAuthError) return new ApiError(503, 'GROQ_API_KEY galat hai — backend/.env check karo');
-  if (err instanceof AiError) return new ApiError(502, `Reply draft nahi bana: ${err.message}`);
-  return new ApiError(502, 'Reply draft nahi bana — dobara try karo');
+  if (err instanceof AiAuthError) return new ApiError(503, 'GROQ_API_KEY is wrong — check backend/.env');
+  if (err instanceof AiError) return new ApiError(502, `Could not write the reply draft: ${err.message}`);
+  return new ApiError(502, 'Could not write the reply draft — try again');
 }
 
 /** POST /replies/:id/ai-draft → { body, needsFill } */
 export async function aiDraft(req, res) {
   const t = await ownThread(req);
-  if (t.category === 'bounce') throw ApiError.conflict('Bounce hua email hai — iska reply nahi ho sakta');
+  if (t.category === 'bounce') throw ApiError.conflict('This email bounced — it cannot be replied to');
   if (!env.AI_ENABLED) throw new ApiError(503, AI_OFF_MESSAGE);
   const paused = aiPausedUntil();
   if (paused) throw new ApiError(503, limitMessage(paused));
   const last = await lastInbound(t._id);
-  if (!last) throw ApiError.conflict('Is conversation me unka koi reply nahi hai');
+  if (!last) throw ApiError.conflict('There is no reply from them in this conversation');
   const profile = (await Profile.findOne({ user: req.user._id }).lean()) || {};
   try {
     const r = await draftReply({ company: t.company, role: t.role, category: t.category, theirReply: last.text, me: profile });
@@ -189,20 +189,20 @@ export async function sendReply(req, res) {
   const userId = req.user._id;
   const t = await ownThread(req);
   const body = text(req.body?.body).replace(/\r\n?/g, '\n').trim();
-  if (!body) throw ApiError.badRequest('Reply khaali hai');
-  if (body.length > MAX_BODY) throw ApiError.badRequest(`Reply bahut lamba hai (max ${MAX_BODY} characters)`);
-  if (FILL.test(body)) throw ApiError.badRequest('Pehle [fill this] wali jagah apni info se bharo');
-  if (t.category === 'bounce') throw ApiError.conflict('Bounce hua email hai — iska reply nahi ho sakta');
+  if (!body) throw ApiError.badRequest('Reply is empty');
+  if (body.length > MAX_BODY) throw ApiError.badRequest(`Reply is too long (max ${MAX_BODY} characters)`);
+  if (FILL.test(body)) throw ApiError.badRequest('Replace the [fill this] parts with your info first');
+  if (t.category === 'bounce') throw ApiError.conflict('This email bounced — it cannot be replied to');
   const [last, job, profile] = await Promise.all([
     lastInbound(t._id),
     Job.findById(t.job).select('subject messageId').lean(),
     Profile.findOne({ user: userId }).lean(),
   ]);
-  if (!last) throw ApiError.conflict('Is conversation me unka koi reply nahi hai');
+  if (!last) throw ApiError.conflict('There is no reply from them in this conversation');
 
   const { message, realTo } = buildReplyMessage({ mode: env.SEND_MODE, last, job, profile, body });
 
-  const info = await sendDirect(userId, message); // throws short Hinglish errors (SMTP off, limit, …)
+  const info = await sendDirect(userId, message); // throws short readable errors (SMTP off, limit, …)
   const now = new Date();
   const saved = await Message.create({
     thread: t._id,

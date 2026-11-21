@@ -8,7 +8,7 @@ export function notFound(req, _res, next) {
 }
 
 const MULTER_MESSAGES = {
-  LIMIT_FILE_SIZE: 'Resume 5 MB se chhota hona chahiye',
+  LIMIT_FILE_SIZE: 'Resume must be smaller than 5 MB',
   LIMIT_FILE_COUNT: 'Only one resume file at a time',
   LIMIT_UNEXPECTED_FILE: 'Upload the PDF in the "resume" field',
   LIMIT_FIELD_VALUE: 'One of the fields is too long',
@@ -30,7 +30,7 @@ export function errorHandler(err, req, res, _next) {
   } else if (err?.code === 11000) {
     status = 409;
     const field = Object.keys(err.keyValue || err.keyPattern || {})[0];
-    message = field === 'email' ? 'Ye email pehle se registered hai — login karo' : 'Already exists';
+    message = field === 'email' ? 'This email is already registered — please log in' : 'Already exists';
     if (field) details = { [field]: message };
   } else if (err instanceof mongoose.Error.ValidationError) {
     status = 400;

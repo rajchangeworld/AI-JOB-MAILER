@@ -55,21 +55,21 @@ export default function CompanyList({ filter, onFilter }) {
   const editJob = editId ? jobs.find((j) => j.id === editId) : null;
   const draftJob = draftId ? jobs.find((j) => j.id === draftId) : null;
 
-  // "Dobara try karo" on a pending row with an error → find the email / draft again
+  // "Try again" on a pending row with an error → find the email / draft again
   const retryDraft = async (job) => {
     setRetryingId(job.id);
     try {
       const { started, message } = await api.processJobs([job.id]);
-      if (!started) toast.warning(message || 'Ye row abhi process nahi ho sakti');
+      if (!started) toast.warning(message || 'This row cannot be processed right now');
       await refreshJobs();
     } catch (e) {
-      toast.error(e.message || 'Dobara try nahi ho paya');
+      toast.error(e.message || 'Could not retry');
     } finally {
       setRetryingId(null);
     }
   };
 
-  // "Dobara dhoondo" on a not_found row → POST /jobs/:id/find
+  // "Find again" on a not_found row → POST /jobs/:id/find
   const findAgain = async (job) => {
     setRetryingId(job.id);
     try {
@@ -78,7 +78,7 @@ export default function CompanyList({ filter, onFilter }) {
       if (message) toast.warning(message);
       await refreshJobs();
     } catch (e) {
-      toast.error(e.message || 'Dobara dhoond nahi paya');
+      toast.error(e.message || 'Could not search again');
     } finally {
       setRetryingId(null);
     }
@@ -97,10 +97,10 @@ export default function CompanyList({ filter, onFilter }) {
     try {
       const { job: updated } = await (kind === 'cancel' ? api.cancelQueued(job.id) : api.retryJob(job.id));
       patchJob(updated);
-      toast.success(kind === 'cancel' ? `${job.company} queue se hata — wapas Draft ready` : `${job.company} phir se queue me`);
+      toast.success(kind === 'cancel' ? `${job.company} removed from the queue — back to Draft ready` : `${job.company} queued again`);
       await refreshQueue();
     } catch (e) {
-      toast.error(e.message || 'Nahi ho paya');
+      toast.error(e.message || 'Action failed');
       refreshJobs();
     } finally {
       setRetryingId(null);
@@ -124,7 +124,7 @@ export default function CompanyList({ filter, onFilter }) {
       replaceJobs(saved);
     } catch (e) {
       replaceJobs(before);
-      toast.error(e.message || 'Order save nahi hua');
+      toast.error(e.message || 'Could not save the order');
       refreshJobs();
     } finally {
       setSavingOrder(false);
@@ -173,8 +173,8 @@ export default function CompanyList({ filter, onFilter }) {
   // ---- delete
   const onDelete = async (job) => {
     const ok = await confirm({
-      title: `${job.company} delete karein?`,
-      message: 'Ye company list se hat jayegi. Baad me dobara add kar sakte ho.',
+      title: `Delete ${job.company}?`,
+      message: 'This company will be removed from the list. You can add it again later.',
       confirmLabel: 'Delete',
       tone: 'danger',
       icon: 'trash',
@@ -184,9 +184,9 @@ export default function CompanyList({ filter, onFilter }) {
     try {
       await api.deleteJob(job.id);
       removeJob(job.id);
-      toast.success(`${job.company} delete ho gayi`);
+      toast.success(`${job.company} deleted`);
     } catch (e) {
-      toast.error(e.message || 'Delete nahi hua');
+      toast.error(e.message || 'Could not delete');
       refreshJobs();
     } finally {
       setDeletingId(null);
@@ -206,11 +206,11 @@ export default function CompanyList({ filter, onFilter }) {
     <section className="company-list" aria-labelledby="company-list-title">
       <div className="list-head">
         <h2 id="company-list-title">
-          Aapki list <span className="faint">({jobs.length})</span>
+          Your list <span className="faint">({jobs.length})</span>
         </h2>
         <span className="order-hint">
           <Icon name="grip" size={14} />
-          Email isi order me jayenge (upar se neeche)
+          Emails go out in this order (top to bottom)
         </span>
         {savingOrder && <Spinner className="faint" />}
       </div>
@@ -236,7 +236,7 @@ export default function CompanyList({ filter, onFilter }) {
             <input
               type="search"
               className="input"
-              placeholder="Company ya email dhoondo"
+              placeholder="Search company or email"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               aria-label="Search companies"
@@ -249,15 +249,15 @@ export default function CompanyList({ filter, onFilter }) {
         <SkeletonRows rows={4} />
       ) : !jobs.length ? (
         <div className="card">
-          <EmptyState icon="building" title="Abhi list khaali hai">
-            Upar se ek company add karo, ya “Bulk add” me poori list paste karo.
+          <EmptyState icon="building" title="The list is empty">
+            Add a company above, or paste a whole list in “Bulk add”.
           </EmptyState>
         </div>
       ) : !visible.length ? (
         <div className="card">
           <EmptyState
             icon="search"
-            title="Kuch nahi mila"
+            title="Nothing found"
             compact
             action={
               <button
@@ -268,11 +268,11 @@ export default function CompanyList({ filter, onFilter }) {
                   onFilter('all');
                 }}
               >
-                Filter hatao
+                Clear filter
               </button>
             }
           >
-            Is filter / search se koi company match nahi hui.
+            No company matches this filter / search.
           </EmptyState>
         </div>
       ) : (
@@ -323,7 +323,7 @@ export default function CompanyList({ filter, onFilter }) {
               <span>
                 Showing {visible.length} of {jobs.length}
               </span>
-              <span>Order badalne ke liye filter / search hatao</span>
+              <span>Clear the filter / search to reorder</span>
             </div>
           )}
         </div>
@@ -376,10 +376,10 @@ function CompanyRow({
     .join(' ');
 
   const handleTip = locked
-    ? `${STATUS[job.status].label} — ye move nahi hogi`
+    ? `${STATUS[job.status].label} — cannot be moved`
     : canReorder
-      ? 'Drag karo, ya ↑ ↓ dabao'
-      : 'Order badalne ke liye filter hatao';
+      ? 'Drag, or press ↑ ↓'
+      : 'Clear the filter to reorder';
 
   return (
     <tr className={cls} onDragOver={(e) => dnd.over(e, job)} onDrop={(e) => dnd.drop(e, job)}>
@@ -427,7 +427,7 @@ function CompanyRow({
             <div className="cell-error is-warn">
               {job.error}{' '}
               <button type="button" className="link-btn" onClick={onRetry} disabled={retrying}>
-                {retrying ? 'Bhej rahe…' : 'Dobara try karo'}
+                {retrying ? 'Retrying…' : 'Try again'}
               </button>
             </div>
           ) : job.status === 'not_found' ? (
@@ -438,7 +438,7 @@ function CompanyRow({
             <div className="cell-error">{job.error}</div>
           ))}
         {job.status === 'drafted' && job.draftStale && (
-          <div className="cell-error is-warn">Role/info badla — Regenerate karo</div>
+          <div className="cell-error is-warn">Role/info changed — Regenerate</div>
         )}
       </td>
       <td data-label="Email">
@@ -450,17 +450,17 @@ function CompanyRow({
         ) : job.status === 'not_found' || job.status === 'skipped' ? (
           <span className="faint">—</span>
         ) : (
-          <span className="ai-pending">— AI dhoondega</span>
+          <span className="ai-pending">— AI will find it</span>
         )}
       </td>
       <td data-label="Role" className="td-nowrap">
-        {JOB_ROLE_LABEL[job.role] || <span className="faint">Role chuno</span>}
+        {JOB_ROLE_LABEL[job.role] || <span className="faint">Choose a role</span>}
       </td>
       <td data-label="Status">
         <span className="row" style={{ gap: 6 }}>
           <StatusPill status={job.status} />
           {job.status === 'sent' && job.sentMode === 'test' && (
-            <span className="tag tone-warning" data-tip="TEST mode me SEND_TEST_TO par gaya — company ko nahi">
+            <span className="tag tone-warning" data-tip="TEST mode: went to SEND_TEST_TO — not to the company">
               TEST
             </span>
           )}
@@ -486,16 +486,16 @@ function CompanyRow({
             {job.status === 'not_found' && (
               <>
                 <button type="button" className="btn btn--sm btn--warning" onClick={onAddEmail}>
-                  <Icon name="plus" size={13} /> Email daalo
+                  <Icon name="plus" size={13} /> Add email
                 </button>
                 <button type="button" className="btn btn--sm" onClick={onFindAgain} disabled={retrying}>
-                  {retrying ? <Spinner /> : <Icon name="search" size={13} />} Dobara dhoondo
+                  {retrying ? <Spinner /> : <Icon name="search" size={13} />} Find again
                 </button>
               </>
             )}
             {job.status === 'drafted' && (
               <button type="button" className="btn btn--sm" onClick={onDraft}>
-                <Icon name="mail" size={13} /> Draft dekho
+                <Icon name="mail" size={13} /> View draft
               </button>
             )}
             <button
@@ -539,7 +539,7 @@ function ReplyLink({ job }) {
     <Link
       to={`/app/replies/${job.replyThreadId}`}
       className="reply-link"
-      data-tip={cat === 'bounce' ? 'Gmail ne bounce bheja — details dekho' : `Reply aaya (${label}) — kholo`}
+      data-tip={cat === 'bounce' ? 'Gmail sent a bounce — see details' : `Reply received (${label}) — open`}
       aria-label={`${cat === 'bounce' ? 'Bounce' : 'Reply'} from ${job.company}: ${label}. Open conversation`}
     >
       <span className={`reply-dot reply-dot--${cat}`} aria-hidden="true" />

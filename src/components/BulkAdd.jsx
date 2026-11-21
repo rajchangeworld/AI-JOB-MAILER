@@ -17,21 +17,21 @@ const MAX_CSV_BYTES = 2 * 1024 * 1024;
 const PREVIEW_DELAY = 400;
 
 const EXAMPLES = [
-  ['Swiggy, careers@swiggy.in, react native', 'email diya hai'],
-  ['Zomato, , frontend, food delivery app', 'AI email dhoondega'],
+  ['Swiggy, careers@swiggy.in, react native', 'email given'],
+  ['Zomato, , frontend, food delivery app', 'AI will find the email'],
   ['hr@cred.club, mern', 'company = Cred'],
-  ['Groww', 'default role lagega'],
+  ['Groww', 'default role is used'],
 ];
 
 const toApiRow = ({ company, email, role, about }) => ({ company, email, role, about });
 
-/** "8 add hongi · 1 duplicate · 1 role missing · 1 pehle se hai" */
+/** "8 to add · 1 duplicate · 1 role missing · 1 already added" */
 function summaryText(s) {
-  const parts = [`${s.new} add ${s.new === 1 ? 'hogi' : 'hongi'}`];
+  const parts = [`${s.new} to add`];
   if (s.duplicates) parts.push(plural(s.duplicates, 'duplicate'));
   if (s.roleMissing) parts.push(`${s.roleMissing} role missing`);
   if (s.invalid - s.roleMissing) parts.push(`${s.invalid - s.roleMissing} invalid`);
-  if (s.alreadyAdded) parts.push(`${s.alreadyAdded} pehle se hai`);
+  if (s.alreadyAdded) parts.push(`${s.alreadyAdded} already added`);
   return parts.join(' · ');
 }
 
@@ -80,7 +80,7 @@ export default function BulkAdd({ jobs, onAdded }) {
         setPreview({ key: requestKey, rows, summary: data.summary });
         setError(null);
       } catch (e) {
-        if (e.name !== 'AbortError') setError({ key: requestKey, message: e.message || 'Preview nahi ban paya' });
+        if (e.name !== 'AbortError') setError({ key: requestKey, message: e.message || 'Could not build the preview' });
       }
     }, PREVIEW_DELAY);
     return () => {
@@ -117,11 +117,11 @@ export default function BulkAdd({ jobs, onAdded }) {
     let added = 0;
     for (const f of files) {
       if (!/\.(csv|tsv|txt)$/i.test(f.name) && !/^text\//.test(f.type)) {
-        toast.error(`${f.name}: sirf .csv, .tsv ya .txt file`);
+        toast.error(`${f.name}: only .csv, .tsv or .txt files`);
         continue;
       }
       if (f.size > MAX_CSV_BYTES) {
-        toast.error(`${f.name} 2 MB se bada hai`);
+        toast.error(`${f.name} is larger than 2 MB`);
         continue;
       }
       const content = stripCsvHeader(await f.text());
@@ -129,7 +129,7 @@ export default function BulkAdd({ jobs, onAdded }) {
       appendText(content);
       added += content.split(/\r?\n/).filter((l) => l.trim()).length;
     }
-    if (added) toast.success(`${plural(added, 'line')} file se add hui`);
+    if (added) toast.success(`${plural(added, 'line')} added from the file`);
   };
 
   const insertSample = () => {
@@ -140,7 +140,7 @@ export default function BulkAdd({ jobs, onAdded }) {
   const clearAll = () => {
     const prev = text;
     setText('');
-    toast.info('Box khaali kar diya', { action: { label: 'Undo', onClick: () => setText(prev) } });
+    toast.info('Box cleared', { action: { label: 'Undo', onClick: () => setText(prev) } });
   };
 
   const onAdd = async () => {
@@ -159,12 +159,12 @@ export default function BulkAdd({ jobs, onAdded }) {
       setText((cur) => (cur === sentText ? (rest ? `${rest}\n` : '') : cur));
 
       const msg = skipped.length ? `${created} added · ${skipped.length} skipped` : `${created} added`;
-      const tail = keep.size ? ` — ${plural(keep.size, 'galat line')} box me chhodi, theek karke dobara add karo` : '';
+      const tail = keep.size ? ` — ${plural(keep.size, 'invalid line')} left in the box; fix and add again` : '';
       if (created) toast.success(msg + tail);
       else toast.warning(msg + tail);
       if (created) onAdded?.();
     } catch (e) {
-      toast.error(e.message || 'Add nahi ho paya');
+      toast.error(e.message || 'Could not add');
     } finally {
       setAdding(false);
     }
@@ -190,7 +190,7 @@ export default function BulkAdd({ jobs, onAdded }) {
                 value={defaultRole}
                 onChange={(e) => setDefaultRole(e.target.value)}
               >
-                <option value="">Koi nahi (line me likho)</option>
+                <option value="">None (write it in the line)</option>
                 {JOB_ROLES.map((r) => (
                   <option key={r.value} value={r.value}>
                     {r.label}
@@ -216,8 +216,8 @@ export default function BulkAdd({ jobs, onAdded }) {
             errorLines={errorLines}
             warnLines={warnLines}
             onDropFiles={onFiles}
-            ariaLabel="Companies, ek line me ek"
-            placeholder={'Ek line me ek company:\nCompany, email, role, about\n\nSwiggy, careers@swiggy.in, react native\nZomato, , frontend, food delivery app'}
+            ariaLabel="Companies, one per line"
+            placeholder={'One company per line:\nCompany, email, role, about\n\nSwiggy, careers@swiggy.in, react native\nZomato, , frontend, food delivery app'}
           />
 
           <FileDrop accept=".csv,.tsv,.txt,text/csv,text/plain" multiple onFiles={onFiles} compact label="CSV upload">
@@ -225,9 +225,9 @@ export default function BulkAdd({ jobs, onAdded }) {
               <Icon name="table" size={18} />
             </span>
             <span className="dropzone__text">
-              <span className="dropzone__title">CSV yahan drop karo, ya click karke chuno</span>
+              <span className="dropzone__title">Drop a CSV here, or click to choose</span>
               <span className="dropzone__sub" style={{ display: 'block' }}>
-                Lines box ke end me judengi. “Company, Email, Role, About” header row skip hoti hai.
+                Lines are added to the end of the box. A “Company, Email, Role, About” header row is skipped.
               </span>
             </span>
           </FileDrop>
@@ -236,8 +236,8 @@ export default function BulkAdd({ jobs, onAdded }) {
         <aside className="help-box help-box--inset">
           <h3 className="card__title">Format</h3>
           <p className="card__desc">
-            Ek line me ek company: <span className="mono">Company, email, role, about</span>. Email aur about
-            optional hain.
+            One company per line: <span className="mono">Company, email, role, about</span>. Email and about
+            are optional.
           </p>
           <div className="help-box__examples">
             {EXAMPLES.map(([code, note]) => (
@@ -262,8 +262,8 @@ export default function BulkAdd({ jobs, onAdded }) {
               <br />
               rn · react native → <b>React Native</b>
             </dd>
-            <dt>Ek company = ek email</dt>
-            <dd>“Swiggy”, “Swiggy Pvt Ltd”, “swiggy.com” aur @swiggy.in sab ek hi company maane jaate hain.</dd>
+            <dt>One company = one email</dt>
+            <dd>“Swiggy”, “Swiggy Pvt Ltd”, “swiggy.com” and @swiggy.in all count as the same company.</dd>
           </dl>
         </aside>
       </div>
@@ -286,7 +286,7 @@ export default function BulkAdd({ jobs, onAdded }) {
             <div className="notice notice--error" role="alert">
               <Icon name="alert" />
               <span>
-                {parsed.rows.length} lines hain — ek baar me max {MAX_ROWS}. List ko chhote parts me add karo.
+                {parsed.rows.length} lines — max {MAX_ROWS} at a time. Add the list in smaller parts.
               </span>
             </div>
           )}
@@ -298,7 +298,7 @@ export default function BulkAdd({ jobs, onAdded }) {
           )}
           {parsed.headerLines.length > 0 && (
             <p className="faint text-sm" style={{ marginBottom: 8 }}>
-              Line {parsed.headerLines.join(', ')}: CSV header — skip kiya.
+              Line {parsed.headerLines.join(', ')}: CSV header — skipped.
             </p>
           )}
           {shown?.rows.length > 0 && <PreviewTable rows={shown.rows} stale={loading} />}
@@ -312,9 +312,9 @@ function ResultTag({ row }) {
   switch (row.result) {
     case 'new':
       return row.email ? (
-        <span className="pill tone-success">✅ Email diya hai</span>
+        <span className="pill tone-success">✅ Email given</span>
       ) : (
-        <span className="pill tone-info">🔍 AI email dhoondega</span>
+        <span className="pill tone-info">🔍 AI will find the email</span>
       );
     case 'duplicate_in_batch':
       return <span className="pill tone-error">❌ Duplicate</span>;
@@ -323,7 +323,7 @@ function ResultTag({ row }) {
     default:
       return (
         <span className="pill tone-error">
-          ❌ {row.field === 'role' ? 'Role zaroori hai' : row.field === 'email' ? 'Email galat hai' : 'Invalid'}
+          ❌ {row.field === 'role' ? 'Role is required' : row.field === 'email' ? 'Invalid email' : 'Invalid'}
         </span>
       );
   }
@@ -333,11 +333,11 @@ function ResultTag({ row }) {
 function skipReason(row, rows) {
   if (row.result === 'duplicate_in_batch') {
     const first = rows[row.duplicateOf];
-    return first ? `Line ${first.line} (${first.company}) jaisi hi company` : row.message;
+    return first ? `Same company as line ${first.line} (${first.company})` : row.message;
   }
   if (row.result === 'already_added') return matchOf(row) ? `Match: ${matchOf(row)}` : '';
   if (row.result === 'invalid') {
-    const short = row.field === 'role' ? 'Role zaroori hai' : row.field === 'email' ? 'Email galat hai' : '';
+    const short = row.field === 'role' ? 'Role is required' : row.field === 'email' ? 'Invalid email' : '';
     return row.message !== short ? row.message : '';
   }
   return '';
@@ -378,7 +378,7 @@ const PreviewTable = memo(function PreviewTable({ rows, stale }) {
                   {r.email ? (
                     <span className="email-cell__addr">{r.email}</span>
                   ) : (
-                    <span className="ai-pending">{r.result === 'new' ? '— AI dhoondega' : '—'}</span>
+                    <span className="ai-pending">{r.result === 'new' ? '— AI will find it' : '—'}</span>
                   )}
                 </td>
                 <td data-label="Role" className="td-nowrap">

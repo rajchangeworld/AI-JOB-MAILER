@@ -52,10 +52,10 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
     if (busy) return;
     if (dirty) {
       const ok = await confirm({
-        title: 'Changes save nahi hue',
-        message: 'Draft me jo badla hai wo chala jayega. Band karein?',
+        title: 'Unsaved changes',
+        message: 'Your changes to the draft will be lost. Close?',
         confirmLabel: 'Discard',
-        cancelLabel: 'Wapas jao',
+        cancelLabel: 'Go back',
         tone: 'danger',
       });
       if (!ok) return;
@@ -65,7 +65,7 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
 
   const save = async () => {
     if (!form.subject.trim() || !form.body.trim()) {
-      setError('Subject aur body khaali nahi ho sakte');
+      setError('Subject and body cannot be empty');
       setMode('edit');
       return;
     }
@@ -79,9 +79,9 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
       const { job: updated } = await api.updateJob(job.id, data);
       onSaved(updated);
       follow(updated);
-      toast.success('Draft save ho gaya');
+      toast.success('Draft saved');
     } catch (e) {
-      setError(e.message || 'Save nahi hua');
+      setError(e.message || 'Could not save');
     } finally {
       setBusy(null);
     }
@@ -90,8 +90,8 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
   const regenerate = async () => {
     if (dirty) {
       const ok = await confirm({
-        title: 'Naya draft likhwayein?',
-        message: 'Regenerate karne par aapke unsaved changes chale jayenge.',
+        title: 'Write a new draft?',
+        message: 'Regenerating will discard your unsaved changes.',
         confirmLabel: 'Regenerate',
         icon: 'sparkles',
       });
@@ -103,9 +103,9 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
       const { job: updated } = await api.regenerateDraft(job.id);
       onSaved(updated);
       follow(updated);
-      toast.success('Naya draft ready');
+      toast.success('New draft ready');
     } catch (e) {
-      setError(e.message || 'Regenerate nahi hua');
+      setError(e.message || 'Could not regenerate');
     } finally {
       setBusy(null);
     }
@@ -127,7 +127,7 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
           </button>
         </div>
         <div className="source-line">
-          <span>{ROLE_TITLE[job.role] || 'Role chuno'}</span>
+          <span>{ROLE_TITLE[job.role] || 'Choose a role'}</span>
           {job.draftedAt && (
             <>
               <span aria-hidden="true">·</span>
@@ -144,7 +144,7 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
           <div className={`notice ${job.emailConfidence === 'low' ? 'notice--warning' : 'notice--info'}`} role="status">
             <Icon name={job.emailConfidence === 'low' ? 'alert' : 'search'} />
             <span>
-              Email AI ne dhoondha:{' '}
+              Email found by AI:{' '}
               <a href={job.emailSource} target="_blank" rel="noreferrer">
                 {prettyUrl(job.emailSource)}
               </a>{' '}
@@ -152,7 +152,7 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
               {job.emailConfidence === 'low' && (
                 <>
                   <br />
-                  <strong>Bhejne se pehle email check kar lo.</strong>
+                  <strong>Check the email before sending.</strong>
                 </>
               )}
             </span>
@@ -162,7 +162,7 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
           <div className="notice notice--warning" role="status">
             <Icon name="alert" />
             <span>
-              <strong>Role/info badla hai</strong> — Regenerate karo ya aise hi rakho.
+              <strong>Role/info changed</strong> — Regenerate, or keep it as is.
             </span>
           </div>
         )}
@@ -171,8 +171,8 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
             {job.status === 'drafting' ? <Spinner /> : <Icon name="info" />}
             <span>
               {job.status === 'drafting'
-                ? 'AI naya draft bana raha hai…'
-                : 'Ye row ab “Draft ready” nahi hai — yahan edit nahi hoga.'}
+                ? 'AI is writing a new draft…'
+                : 'This row is no longer “Draft ready” — it cannot be edited here.'}
             </span>
           </div>
         )}
@@ -242,12 +242,12 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
               {attachment ? (
                 <AttachmentChip name={attachment.name} size={attachment.size} />
               ) : (
-                <span className="faint text-sm">koi resume nahi — Profile me upload karo</span>
+                <span className="faint text-sm">no resume — upload one in Profile</span>
               )}
             </div>
             {busy === 'regen' && (
               <div className="draft-form__overlay" role="status">
-                <Spinner /> AI naya draft likh raha hai…
+                <Spinner /> AI is writing a new draft…
               </div>
             )}
           </div>
@@ -266,7 +266,7 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
       <div className="drawer__foot">
         <button type="button" className="btn" onClick={regenerate} disabled={!editable || Boolean(busy)}>
           {busy === 'regen' ? <Spinner /> : <span aria-hidden="true">✨</span>}
-          {busy === 'regen' ? 'Likh raha hai…' : 'Regenerate'}
+          {busy === 'regen' ? 'Writing…' : 'Regenerate'}
         </button>
         <span className="spacer" />
         <button type="button" className="btn btn--ghost" onClick={close} disabled={Boolean(busy)}>

@@ -24,7 +24,7 @@ import { keys, readLocal, safeNextPath, writeLocal } from './utils/storage.js';
 const PAGES = {
   companies: {
     title: 'Companies',
-    subtitle: 'Add companies — AI finds emails and writes drafts — Send bhejta hai upar se neeche, ek ek karke.',
+    subtitle: 'Add companies — AI finds emails and writes drafts — Send mails them top to bottom, one at a time.',
   },
   replies: {
     title: 'Replies',

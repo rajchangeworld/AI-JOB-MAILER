@@ -9,8 +9,8 @@ const hhmm = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit
 const fmtDay = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 /**
- * Two short lines above the list: AI drafts (off / daily limit / "3 ban rahe hain" / idle) and the email finder
- * (off / monthly limit / "2 dhoond raha" + Tavily credits). GET /jobs/ai-status on mount, whenever the number
+ * Two short lines above the list: AI drafts (off / daily limit / "3 in progress" / idle) and the email finder
+ * (off / monthly limit / "2 searching" + Tavily credits). GET /jobs/ai-status on mount, whenever the number
  * of drafting / finding rows changes, and every 10s while anything is running.
  */
 export default function AiStatusLine({ jobs }) {
@@ -47,32 +47,32 @@ export default function AiStatusLine({ jobs }) {
 }
 
 function FinderLine({ finder, finding }) {
-  const credits = `Tavily credits ${finder.creditsUsedThisMonth}/${finder.monthlyBudget} is mahine`;
+  const credits = `Tavily credits ${finder.creditsUsedThisMonth}/${finder.monthlyBudget} this month`;
   if (!finder.enabled) {
     return (
       <p className="ai-line ai-line--warn" role="status">
-        <Icon name="alert" size={14} /> Email finder OFF — <code>backend/.env</code> me TAVILY_API_KEY daalo
+        <Icon name="alert" size={14} /> Email finder OFF — set TAVILY_API_KEY in <code>backend/.env</code>
       </p>
     );
   }
   if (finder.pausedUntil) {
     return (
       <p className="ai-line ai-line--warn" role="status">
-        <Icon name="clock" size={14} /> Tavily ki is mahine ki free limit poori — {fmtDay(finder.pausedUntil)} se phir
-        dhoondega · {credits}
+        <Icon name="clock" size={14} /> Tavily monthly free limit used up — searching again from {fmtDay(finder.pausedUntil)} ·
+        {credits}
       </p>
     );
   }
   if (finding > 0) {
     return (
       <p className="ai-line ai-line--busy" role="status">
-        <Spinner /> Email finder: {finding} dhoond raha · {credits}
+        <Spinner /> Email finder: searching {finding} · {credits}
       </p>
     );
   }
   return (
     <p className="ai-line" role="status">
-      <Icon name="search" size={14} /> Email finder on · aaj {finder.foundToday} mile, {finder.notFoundToday} nahi mile ·{' '}
+      <Icon name="search" size={14} /> Email finder on · today {finder.foundToday} found, {finder.notFoundToday} not found ·{' '}
       {credits}
     </p>
   );
@@ -82,29 +82,29 @@ function DraftLine({ status, drafting }) {
   if (!status.enabled) {
     return (
       <p className="ai-line ai-line--warn" role="status">
-        <Icon name="alert" size={14} /> AI off — <code>backend/.env</code> me GROQ_API_KEY daalo
+        <Icon name="alert" size={14} /> AI off — set GROQ_API_KEY in <code>backend/.env</code>
       </p>
     );
   }
   if (status.pausedUntil) {
     return (
       <p className="ai-line ai-line--warn" role="status">
-        <Icon name="clock" size={14} /> Aaj ki free limit poori — ~{hhmm(status.pausedUntil)} ke baad drafts apne aap
-        banenge
+        <Icon name="clock" size={14} /> Daily free limit used up — drafts resume on their own after
+        ~{hhmm(status.pausedUntil)}
       </p>
     );
   }
   if (drafting > 0) {
     return (
       <p className="ai-line ai-line--busy" role="status">
-        <Spinner /> AI drafts: {drafting} ban {drafting === 1 ? 'raha hai' : 'rahe hain'}
+        <Spinner /> AI drafts: writing {drafting}
       </p>
     );
   }
   return (
     <p className="ai-line" role="status">
-      <Icon name="sparkles" size={14} /> AI drafts on · aaj {status.draftsToday} bane · email wali nayi companies ka
-      draft apne aap banta hai
+      <Icon name="sparkles" size={14} /> AI drafts on · today {status.draftsToday} written · new companies with an email get a
+      draft automatically
     </p>
   );
 }

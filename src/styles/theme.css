@@ -1,0 +1,64 @@
+/* Design tokens — dark navy theme. Everything else reads from these. */
+:root {
+  color-scheme: dark;
+
+  /* surfaces */
+  --bg: #0b1426;
+  --panel: #111d36;
+  --panel-2: #172646;
+  --panel-3: #1d2f55;
+  --border: #23365e;
+  --border-strong: #31497a;
+
+  /* text */
+  --text: #e6ecf7;
+  --muted: #8a9bbd;
+  --faint: #6a7ca3;
+
+  /* brand + states */
+  --accent: #4f8cff;
+  --accent-hover: #6a9dff;
+  --accent-soft: rgba(79, 140, 255, 0.14);
+  --accent-line: rgba(79, 140, 255, 0.4);
+  --success: #2fbf71;
+  --success-soft: rgba(47, 191, 113, 0.14);
+  --warning: #f0a92e;
+  --warning-soft: rgba(240, 169, 46, 0.14);
+  --error: #ef5b5b;
+  --error-soft: rgba(239, 91, 91, 0.14);
+  --info: #5cc8e8;
+  --info-soft: rgba(92, 200, 232, 0.14);
+  --grey-soft: rgba(138, 155, 189, 0.14);
+
+  /* type */
+  --font: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --fs-xl: 22px;
+
+  /* 8px grid */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 40px;
+  --s8: 48px;
+
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  --sidebar-w: 248px;
+  --topbar-h: 64px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --focus: 0 0 0 3px rgba(79, 140, 255, 0.35);
+  --overlay: rgba(4, 9, 20, 0.6);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.35);
+}

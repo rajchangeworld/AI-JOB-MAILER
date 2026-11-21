@@ -1,0 +1,24 @@
+# dependencies / builds
+node_modules/
+dist/
+
+# secrets — never commit (only the empty templates)
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+backend/.env.bak-*
+backend/.env.tmp-*
+!backend/.env.example
+
+# uploaded resumes (personal files)
+backend/uploads/resumes/*
+!backend/uploads/resumes/.gitkeep
+
+# local tool settings
+.claude/settings.local.json
+
+# OS / logs
+.DS_Store
+*.log

@@ -1,0 +1,46 @@
+{
+  "name": "ai-job-mailer-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI Job Mailer API — auth, sessions and profile",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "dev": "nodemon src/server.js",
+    "start": "node src/server.js",
+    "test": "node test/env-loader.test.mjs && node test/setup-mail.test.mjs && node test/drafts.test.mjs && node test/finder.test.mjs && node test/send.test.mjs && node test/replies.test.mjs",
+    "check-env": "node scripts/check-env.mjs",
+    "setup-mail": "node scripts/setup-mail.mjs",
+    "check-replies": "node scripts/check-replies.mjs"
+  },
+  "nodemonConfig": {
+    "watch": [
+      "src",
+      ".env"
+    ],
+    "ignore": [
+      "uploads/*"
+    ]
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.0",
+    "imapflow": "^2.12.2",
+    "jsonwebtoken": "^9.0.3",
+    "mailparser": "^3.15.0",
+    "mongoose": "^9.12.2",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}

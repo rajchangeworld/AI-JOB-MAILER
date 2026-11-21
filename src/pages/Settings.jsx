@@ -20,6 +20,8 @@ export default function Settings() {
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  // An account made with "Continue with Google" has no password yet → "Set a password" (no current one asked)
+  const settingFirst = user.hasPassword === false;
 
   const set = (key) => (e) => {
     setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -29,10 +31,10 @@ export default function Settings() {
   const onChangePassword = async (e) => {
     e.preventDefault();
     const errs = {};
-    if (!form.currentPassword) errs.currentPassword = 'Enter your current password';
+    if (!settingFirst && !form.currentPassword) errs.currentPassword = 'Enter your current password';
     const pw = passwordError(form.newPassword);
     if (pw) errs.newPassword = pw;
-    else if (form.newPassword === form.currentPassword)
+    else if (!settingFirst && form.newPassword === form.currentPassword)
       errs.newPassword = 'Use a different password from the current one';
     if (form.confirm !== form.newPassword) errs.confirm = "Passwords don't match";
     setErrors(errs);
@@ -40,9 +42,9 @@ export default function Settings() {
 
     setSaving(true);
     try {
-      await changePassword({ currentPassword: form.currentPassword, newPassword: form.newPassword });
+      await changePassword(settingFirst ? { newPassword: form.newPassword } : { currentPassword: form.currentPassword, newPassword: form.newPassword });
       setForm(EMPTY);
-      toast.success('Password changed');
+      toast.success(settingFirst ? 'Password set — you can now also log in with email + password' : 'Password changed');
     } catch (err) {
       const fields = err.fieldErrors || {};
       setErrors(fields);
@@ -82,7 +84,7 @@ export default function Settings() {
           <div>
             <h2 className="card__title">Account</h2>
             <p className="card__desc">
-              The account you log in with. Emails are sent from the Sender Gmail on your Profile.
+              The account you log in with. Emails go out from the Gmail connected in Profile → Sending Gmail.
             </p>
           </div>
         </div>
@@ -91,6 +93,8 @@ export default function Settings() {
           <dd>{user.name}</dd>
           <dt>Email</dt>
           <dd>{user.email}</dd>
+          <dt>Sign-in</dt>
+          <dd>{[user.google && 'Google', user.hasPassword !== false && 'Password'].filter(Boolean).join(' + ') || 'Password'}</dd>
           <dt>Member since</dt>
           <dd>{memberSince}</dd>
         </dl>
@@ -99,22 +103,28 @@ export default function Settings() {
       <section className="card">
         <div className="card__head">
           <div>
-            <h2 className="card__title">Change password</h2>
-            <p className="card__desc">Other devices are logged out when your password changes.</p>
+            <h2 className="card__title">{settingFirst ? 'Set a password' : 'Change password'}</h2>
+            <p className="card__desc">
+              {settingFirst
+                ? 'You signed up with Google. Add a password to also log in with your email — Google keeps working.'
+                : 'Other devices are logged out when your password changes.'}
+            </p>
           </div>
         </div>
         <form className="stack settings__form" onSubmit={onChangePassword} noValidate>
           {/* lets password managers know which account this is */}
           <input type="email" name="username" autoComplete="username" value={user.email} readOnly hidden />
-          <Field id="cp-current" label="Current password" error={errors.currentPassword}>
-            <PasswordInput
-              id="cp-current"
-              autoComplete="current-password"
-              value={form.currentPassword}
-              onChange={set('currentPassword')}
-              invalid={Boolean(errors.currentPassword)}
-            />
-          </Field>
+          {!settingFirst && (
+            <Field id="cp-current" label="Current password" error={errors.currentPassword}>
+              <PasswordInput
+                id="cp-current"
+                autoComplete="current-password"
+                value={form.currentPassword}
+                onChange={set('currentPassword')}
+                invalid={Boolean(errors.currentPassword)}
+              />
+            </Field>
+          )}
           <Field id="cp-new" label="New password" error={errors.newPassword}>
             <PasswordInput
               id="cp-new"
@@ -136,7 +146,8 @@ export default function Settings() {
           </Field>
           <div>
             <button type="submit" className="btn btn--primary" disabled={saving}>
-              {saving ? <Spinner /> : <Icon name="lock" size={15} />} {saving ? 'Saving…' : 'Change password'}
+              {saving ? <Spinner /> : <Icon name="lock" size={15} />}{' '}
+              {saving ? 'Saving…' : settingFirst ? 'Set password' : 'Change password'}
             </button>
           </div>
         </form>

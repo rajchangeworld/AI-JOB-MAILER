@@ -48,6 +48,7 @@ export function buildIndex(jobs) {
   const byEmail = new Map();
   for (const j of jobs) {
     if (j.messageId) byMessageId.set(String(j.messageId).toLowerCase(), j);
+    if (j.messageIdAlt) byMessageId.set(String(j.messageIdAlt).toLowerCase(), j); // Gmail API replaced our Message-ID
     if (j.sentMode === 'live' && j.email && j.sentAt) {
       const e = String(j.email).toLowerCase();
       if (!byEmail.has(e)) byEmail.set(e, []);

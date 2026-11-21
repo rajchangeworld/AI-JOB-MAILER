@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api/index.js';
 import { useApp } from '../context/AppContext.jsx';
 import { useAuth } from '../auth/useAuth.js';
@@ -7,6 +8,7 @@ import AddCompanyForm from '../components/AddCompanyForm.jsx';
 import BulkAdd from '../components/BulkAdd.jsx';
 import CompanyList from '../components/CompanyList.jsx';
 import SendBar from '../components/SendBar.jsx';
+import Icon from '../components/Icon.jsx';
 
 const STAT_CARDS = [
   { key: 'total', label: 'Total', filter: 'all' },
@@ -23,7 +25,7 @@ const TABS = [
 ];
 
 export default function Companies() {
-  const { jobs, jobsLoaded, refreshJobs } = useApp();
+  const { jobs, jobsLoaded, refreshJobs, queue } = useApp();
   const { user } = useAuth();
   const tabKey = keys.companiesTab(user.id);
   const [tab, setTab] = useState(() => (readLocal(tabKey) === 'bulk' ? 'bulk' : 'single'));
@@ -52,6 +54,22 @@ export default function Companies() {
 
   return (
     <div>
+      {/* no Gmail connected (and not the owner, who has SMTP_USER): nothing can be sent until they connect one */}
+      {queue?.needsGmail && (
+        <div className="connect-banner" role="status">
+          <span className="connect-banner__icon" aria-hidden="true">
+            <Icon name="mail" size={18} />
+          </span>
+          <div>
+            <strong>Connect your Gmail to send emails</strong>
+            <div className="text-sm muted">AI keeps finding emails and writing drafts — they go out from your own Gmail once it is connected.</div>
+          </div>
+          <span className="spacer" />
+          <Link to="/app/profile" className="btn btn--primary">
+            Connect Gmail
+          </Link>
+        </div>
+      )}
       <SendBar />
       <div className="stat-cards stat-cards--6">
         {STAT_CARDS.map((card) => (

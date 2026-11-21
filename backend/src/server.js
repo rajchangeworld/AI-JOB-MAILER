@@ -7,7 +7,7 @@ import { startFindWorker } from './services/findWorker.js';
 import { startSendWorker } from './services/sendWorker.js';
 import { startReplyWorker, stopReplyWorker } from './services/replyWorker.js';
 import { startRetryWorker, stopRetryWorker } from './services/retryWorker.js';
-import { migrateJobs } from './models/migrate.js';
+import { migrateJobs, migrateMail } from './models/migrate.js';
 import { maskEmail } from './utils/mailer.js';
 
 async function main() {
@@ -22,10 +22,16 @@ async function main() {
   }
 
   try {
-    const m = await migrateJobs(); // "Send again" copies: the one-row-per-company index leaves them out
+    const m = await migrateJobs(); // "Send again" index; archive removed → no row stays hidden
     if (m.droppedOldIndex) console.log(`  Companies: one-row-per-company index updated for "Send again" (${m.flagged} rows)`);
+    if (m.unarchived) console.log(`  Companies: archive was removed — ${m.unarchived} archived row(s) are back in the list`);
   } catch (err) {
     console.error(`✖ Could not update the companies index: ${err.message} — "Send again" may fail until it is fixed`);
+  }
+  try {
+    await migrateMail(); // per-user Gmail: IMAP cursor index, Reply-To option removed
+  } catch (err) {
+    console.error(`✖ Could not update the replies index: ${err.message}`);
   }
 
   try {
@@ -57,13 +63,9 @@ async function main() {
     console.error(`✖ Retry worker could not start: ${err.message}`);
   }
 
-  // Replies: same Gmail login as sending. A wrong App Password would fail IMAP too → don't poll with it.
-  let replyState = { enabled: false, reason: 'SMTP_USER / SMTP_PASS missing' };
-  if (env.REPLIES_ENABLED && sendState.smtp.reason === 'auth') {
-    replyState = { enabled: false, reason: `Gmail login failed${sendState.smtp.detail ? ` (${sendState.smtp.detail})` : ''}` };
-  } else {
-    replyState = startReplyWorker(); // first check ~30s after startup, then every REPLY_POLL_MINUTES
-  }
+  // Replies: each user's own Gmail (Profile) + the SMTP_USER inbox. A wrong SMTP_USER App Password would fail IMAP
+  // too → that inbox isn't polled. First check ~30s after startup, then every REPLY_POLL_MINUTES.
+  const replyState = startReplyWorker({ skipEnv: sendState.smtp.reason === 'auth' });
 
   const server = http.createServer(createApp());
 
@@ -99,20 +101,38 @@ async function main() {
     const s = sendState.smtp;
     const modeNote = env.SEND_MODE_RAW && !['test', 'live'].includes(env.SEND_MODE_RAW) ? ' (SEND_MODE is not "test"/"live" → TEST)' : '';
     console.log(
+      `  Sending: ${env.SEND_MODE === 'live' ? 'LIVE — emails go to the companies' : `TEST → ${maskEmail(env.SEND_TEST_TO)}`}${modeNote}` +
+        `${env.SMTP_FAKE ? ' [FAKE transport: nothing leaves this machine]' : ''} · each user sends from the Gmail connected in Profile`,
+    );
+    console.log(
+      env.SMTP_ENC_KEY_STATUS === 'set'
+        ? '  SMTP_ENC_KEY: set — Gmail App Passwords in Profile are stored encrypted (AES-256-GCM)'
+        : `  ⚠ SMTP_ENC_KEY ${env.SMTP_ENC_KEY_STATUS} — "Connect" in Profile is off. Run: npm run gen-key --prefix backend`,
+    );
+    console.log(
+      env.GOOGLE_ENABLED
+        ? `  Google: on — "Continue with Google" + "Connect with Google" (redirect: ${env.GOOGLE_REDIRECT_URI})`
+        : '  Google: OFF — buttons disabled. Run: npm run setup-google --prefix backend',
+    );
+    console.log(
+      env.SMTP_FALLBACK_USERS.length
+        ? `  SMTP_USER fallback allowed for ${env.SMTP_FALLBACK_USERS.length} app account(s) (SMTP_FALLBACK_USERS); everyone else connects their own Gmail`
+        : '  ⚠ SMTP_FALLBACK_USERS empty — nobody sends from SMTP_USER; users must connect their own Gmail (npm run setup-google --prefix backend sets it)',
+    );
+    console.log(
       s.ok
-        ? `  Gmail sending: on (${env.SEND_MODE === 'live' ? 'LIVE — emails go to the companies' : `TEST → ${maskEmail(env.SEND_TEST_TO)}`})${modeNote}${env.SMTP_FAKE ? ' [FAKE transport: nothing leaves this machine]' : ''}`
+        ? `  Fallback account: SMTP_USER ${maskEmail(env.SMTP.user)}`
         : s.reason === 'no_test_to'
           ? '  Gmail sending: OFF — TEST mode needs SEND_TEST_TO in backend/.env'
           : s.reason === 'throttled'
-            ? `  Gmail sending: OFF for now — Gmail says too many login attempts (${s.detail}); retrying every minute`
-            : `  Gmail sending: OFF — SMTP_USER/SMTP_PASS missing or wrong${s.detail ? ` (Gmail: ${s.detail})` : ''}`,
+            ? `  Fallback SMTP_USER: OFF for now — Gmail says too many login attempts (${s.detail}); retrying every minute`
+            : `  Fallback SMTP_USER: OFF — SMTP_USER/SMTP_PASS missing or wrong${s.detail ? ` (Gmail: ${s.detail})` : ''} (users with their own Gmail still send)`,
     );
     if (env.SEND_GAP_SECONDS_OVERRIDE) console.log(`  ⚠ SEND_GAP_SECONDS_OVERRIDE: ${env.SEND_GAP_SECONDS_OVERRIDE}s between emails (test mode only)`);
     if (env.SEND_GAP_OVERRIDE_IGNORED) console.log('  ⚠ SEND_GAP_SECONDS_OVERRIDE is ignored in LIVE mode');
     console.log(
-      replyState.enabled
-        ? `  Replies: on (checks Gmail every ${env.REPLY_POLL_MINUTES} min, read-only${env.IMAP_FAKE ? ' — FAKE empty mailbox' : ''})`
-        : `  Replies: OFF — ${replyState.reason}`,
+      `  Replies: on (every ${env.REPLY_POLL_MINUTES} min, read-only: each user's own Gmail${replyState.envInbox ? ' + the SMTP_USER inbox' : ''}` +
+        `${env.IMAP_FAKE ? ' — FAKE empty mailbox' : ''})`,
     );
     console.log(`  Auto-retry: failed drafts / emails not found are tried again every 30s${retryWaiting ? ` (${retryWaiting} waiting)` : ''}`);
     console.log(

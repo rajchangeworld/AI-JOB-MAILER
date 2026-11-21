@@ -19,10 +19,15 @@ const AUTH_FNS = [
   'getProfile',
   'saveProfile',
   'getResume',
+  'connectGmail',
+  'disconnectGmail',
+  'googleConnectStart',
+  'authProviders',
 ];
 
 const authSource = MOCK_AUTH ? mock : http;
-const { createRestApi: _factory, ...realFns } = http; // every API function of the real backend
+const { createRestApi: _factory, googleLoginUrl, ...realFns } = http; // every API function of the real backend
+export { googleLoginUrl };
 
 export const api = Object.freeze({
   ...realFns,

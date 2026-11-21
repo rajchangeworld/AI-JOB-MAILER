@@ -84,15 +84,27 @@ function GmailStatus({ onChecked }) {
     return (
       <div className="gmail-status is-off">
         <span className="dot" />
-        Replies OFF — set the Gmail login (SMTP_USER / SMTP_PASS) in backend/.env
+        Replies OFF — connect your Gmail in Profile → Sending Gmail
       </div>
     );
   }
+  if (status.repliesOff) {
+    return (
+      <div className="gmail-status is-off" role="status">
+        <span className="dot" />
+        {status.note || 'Replies off for this Gmail'}{' '}
+        <Link to="/app/profile" className="link-btn">
+          Profile → Sending Gmail
+        </Link>
+      </div>
+    );
+  }
+  const inbox = status.account ? ` (${status.account})` : ''; // the inbox read for this user, masked
   const text = status.error
-    ? `Gmail check fail (${status.error})`
+    ? `Gmail check failed${inbox} (${status.error})${status.accountSource === 'profile' && /login failed/.test(status.error) ? ' — connect your Gmail again in Profile' : ''}`
     : status.lastCheckAt
-      ? `Gmail last checked ${timeAgo(status.lastCheckAt)}`
-      : 'Gmail not checked yet';
+      ? `Gmail${inbox} last checked ${timeAgo(status.lastCheckAt)}`
+      : `Gmail${inbox} not checked yet`;
   return (
     <div className={`gmail-status ${status.error ? 'is-error' : ''}`} role="status">
       <span className="dot" />

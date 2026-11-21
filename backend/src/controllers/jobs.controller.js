@@ -200,7 +200,7 @@ function assertUnlocked(job, verb) {
   }
 }
 
-/** Queued / sending rows can't be deleted or archived — Cancel first. null = OK. */
+/** Queued / sending rows can't be deleted — Cancel first. null = OK. */
 const busyReason = (job, verb) =>
   BUSY_STATUSES.includes(job.status)
     ? job.status === 'queued'
@@ -637,7 +637,7 @@ export async function aiStatus(req, res) {
   res.json({ ...drafts, finder });
 }
 
-// ---------------------------------------------------------------- delete / archive
+// ---------------------------------------------------------------- delete
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -672,29 +672,10 @@ export async function deleteJob(req, res) {
   res.json({ ok: true });
 }
 
-/** Archive = hidden in the app only. Sending, counts and duplicate checks don't look at it. */
-async function setArchived(job, archived) {
-  const r = await Job.updateOne(
-    { _id: job._id, user: job.user, status: { $nin: BUSY_STATUSES } },
-    archived ? { $set: { archived: true, archivedAt: new Date() } } : { $set: { archived: false }, $unset: { archivedAt: 1 } },
-  );
-  return r.matchedCount > 0;
-}
-
-/** PATCH /api/jobs/:id/archive 🔒 { archived: true | false } → { job }. 409 while queued / sending. */
-export async function archiveJob(req, res) {
-  const job = await findOwnJob(req);
-  const archived = req.body?.archived !== false;
-  const busy = archived && busyReason(job, 'archive');
-  if (busy) throw ApiError.conflict(busy);
-  if (!(await setArchived(job, archived))) throw ApiError.conflict(STATUS_CHANGED);
-  res.json({ job: (await Job.findById(job._id)).toPublic() });
-}
-
-const BULK_ACTIONS = ['archive', 'unarchive', 'delete'];
+const BULK_ACTIONS = ['delete'];
 
 /**
- * POST /api/jobs/bulk-action 🔒 { ids, action: 'archive' | 'unarchive' | 'delete' }
+ * POST /api/jobs/bulk-action 🔒 { ids, action: 'delete' }
  * → { action, done: [id], skipped: [{ id, company, reason }] }. Queued / sending rows are skipped (Cancel first).
  */
 export async function bulkAction(req, res) {
@@ -707,12 +688,12 @@ export async function bulkAction(req, res) {
   const done = [];
   const skipped = [];
   for (const job of jobs) {
-    const busy = action !== 'unarchive' && busyReason(job, action);
+    const busy = busyReason(job, action);
     if (busy) {
       skipped.push({ id: job.id, company: job.company, reason: busy });
       continue;
     }
-    const ok = action === 'delete' ? await removeJob(job) : await setArchived(job, action === 'archive');
+    const ok = await removeJob(job);
     if (ok) done.push(job.id);
     else skipped.push({ id: job.id, company: job.company, reason: STATUS_CHANGED });
   }
@@ -731,6 +712,8 @@ export async function bulkAction(req, res) {
 export async function sendAgain(req, res) {
   const job = await findOwnJob(req);
   if (job.status !== 'sent') throw ApiError.conflict('Only sent companies can be emailed again');
+  const account = await sender.accountFor(req.user._id);
+  if (account.reason === 'no_gmail') throw sender.sendBlocked(account); // 409 "Connect your Gmail in Profile first"
   if (!job.email) throw ApiError.conflict('This row has no email address');
   const open = await Job.findOne({ user: req.user._id, companyKey: job.companyKey, allowDuplicate: true, status: { $nin: ['sent', 'failed', 'skipped'] } })
     .select('company')

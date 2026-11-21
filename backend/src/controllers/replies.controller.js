@@ -1,5 +1,4 @@
 // Replies inbox API. Every query is scoped to req.user — a user only sees threads of their own sent emails.
-import crypto from 'node:crypto';
 import { env } from '../config/env.js';
 import { Job } from '../models/Job.js';
 import { Message } from '../models/Message.js';
@@ -9,11 +8,12 @@ import { ApiError } from '../utils/http.js';
 import { maskEmail } from '../utils/mailer.js';
 import { AI_OFF_MESSAGE, limitMessage } from '../services/draft.js';
 import { aiPausedUntil, pauseDrafts } from '../services/draftWorker.js';
-import { bodyToHtml, replyToFor } from '../services/emailMessage.js';
+import { bodyToHtml, newMessageId } from '../services/emailMessage.js';
 import { AiAuthError, AiError, AiLimitError } from '../services/groq.js';
 import { draftReply } from '../services/replyAi.js';
 import { checkNow as runCheckNow, getReplyStatus } from '../services/replyWorker.js';
-import { sendDirect } from '../services/sendWorker.js';
+import { accountFor, sendBlocked, sendDirect } from '../services/sendWorker.js';
+import { GMAIL_MESSAGES } from '../services/mailAccount.js';
 import { roleTitle } from '../utils/role.js';
 
 const MAX_BODY = 20_000;
@@ -163,24 +163,24 @@ const stripRe = (s) => String(s || '').replace(/^\s*((re|fwd?|aw)\s*:\s*)+/i, ''
 /**
  * My answer as a nodemailer message. TEST mode → SEND_TEST_TO, and the subject keeps / gets the [TEST → …] tag.
  * Threading: In-Reply-To = their last message, References = my original + their chain + their last message.
+ * `from` = the account it goes out from (the user's connected Gmail, or SMTP_USER) — the inbox their answer comes to.
  */
-export function buildReplyMessage({ mode, last, job, profile, body }) {
+export function buildReplyMessage({ mode, last, job, profile, body, from = env.SMTP.user }) {
   const test = mode === 'test';
   const realTo = last.replyTo || last.from;
   const base = stripRe(last.subject) || job?.subject || 'Application';
   const subject = test && !/\[TEST\b/.test(base) ? `Re: [TEST → ${realTo}] ${base}` : `Re: ${base}`;
   const references = [...new Set([job?.messageId, ...(last.references || []), last.messageId].filter(Boolean))].slice(-20);
-  const from = env.SMTP.user;
+  const address = String(from || '').toLowerCase();
   const message = {
-    from: { name: profile?.fullName || from, address: from },
+    from: { name: profile?.fullName || address, address },
     to: test ? env.SEND_TEST_TO : realTo,
-    ...(replyToFor(profile) && { replyTo: replyToFor(profile) }), // default: none → their answer comes back to SMTP_USER
     subject,
     text: body,
     html: bodyToHtml(body),
     inReplyTo: last.messageId,
     references,
-    messageId: `<${crypto.randomUUID()}@${String(from).split('@')[1] || 'localhost'}>`,
+    messageId: newMessageId(address),
   };
   return { message, realTo };
 }
@@ -201,22 +201,26 @@ export async function sendReply(req, res) {
   ]);
   if (!last) throw ApiError.conflict('There is no reply from them in this conversation');
 
-  const { message, realTo } = buildReplyMessage({ mode: env.SEND_MODE, last, job, profile, body });
+  const account = await accountFor(userId); // the same Gmail the application went out from
+  if (!account.ok) throw sendBlocked(account); // 409 when no Gmail is connected
+  const { message, realTo } = buildReplyMessage({ mode: env.SEND_MODE, last, job, profile, body, from: account.address });
 
-  const info = await sendDirect(userId, message); // throws short readable errors (SMTP off, limit, …)
+  const info = await sendDirect(userId, message, account); // throws short readable errors (login, limit, …)
   const now = new Date();
   const saved = await Message.create({
     thread: t._id,
     user: userId,
     direction: 'out',
     kind: 'reply',
-    from: String(env.SMTP.user).toLowerCase(),
+    from: account.address,
     fromName: profile?.fullName || '',
     to: realTo,
     subject: message.subject,
     text: body,
     date: now,
     messageId: String(info?.messageId || message.messageId).toLowerCase(),
+    messageIdAlt: info?.rfcMessageId && info.rfcMessageId !== (info?.messageId || message.messageId) ? String(info.rfcMessageId).toLowerCase() : '',
+    gmailId: info?.gmailId || '',
     inReplyTo: last.messageId,
     references: message.references,
     sentMode: env.SEND_MODE,
@@ -230,15 +234,28 @@ export async function sendReply(req, res) {
 
 // ---------------------------------------------------------------- Gmail check
 
+/** The inbox this user's replies are read from (masked) */
+async function inboxOf(userId) {
+  const account = await accountFor(userId);
+  const off = account.source === 'profile' && account.method === 'google' && !account.repliesEnabled;
+  return {
+    account: maskEmail(account.address),
+    accountSource: account.source,
+    accountMethod: account.method || null,
+    ...(off && { repliesOff: true, note: GMAIL_MESSAGES.repliesOff }), // "Connect with Google" without gmail.readonly
+    ...(account.source === 'none' && { repliesOff: true, note: 'Replies off — connect your Gmail in Profile' }),
+  };
+}
+
 /** POST /replies/check-now → { newReplies, checkedAt, status } (once per 60s) */
 export async function checkNow(req, res) {
   const r = await runCheckNow(req.user._id);
-  res.json({ ...r, status: getReplyStatus() });
+  res.json({ ...r, status: { ...getReplyStatus(req.user._id), ...(await inboxOf(req.user._id)) } });
 }
 
-/** GET /replies/status → { enabled, lastCheckAt, nextCheckAt, pollMinutes, checking, error? } */
-export async function status(_req, res) {
-  res.json(getReplyStatus());
+/** GET /replies/status → { enabled, lastCheckAt, nextCheckAt, pollMinutes, checking, account, accountSource, error? } */
+export async function status(req, res) {
+  res.json({ ...getReplyStatus(req.user._id), ...(await inboxOf(req.user._id)) });
 }
 
 export const __test = { threadOut, messageOut, stripRe };

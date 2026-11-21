@@ -7,7 +7,11 @@ const userSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 80 },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 254 },
-    passwordHash: { type: String, required: true, select: false },
+    // null for accounts made with "Continue with Google" until the user sets a password (Settings / Forgot password)
+    passwordHash: { type: String, default: null, select: false },
+    passwordSet: { type: Boolean, default: true }, // false = Google-only (passwordHash is select: false, so this says it)
+    // Google account id (the id_token "sub"). Only the id — no Google token is ever stored for sign-in.
+    googleId: { type: String, default: undefined },
     profileCompleted: { type: Boolean, default: false },
     lastLoginAt: { type: Date },
     resetTokenHash: { type: String, select: false, index: { sparse: true } },
@@ -27,8 +31,11 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+userSchema.index({ googleId: 1 }, { unique: true, partialFilterExpression: { googleId: { $type: 'string' } } });
+
 userSchema.methods.setPassword = async function setPassword(plain) {
   this.passwordHash = await bcrypt.hash(plain, BCRYPT_COST);
+  this.passwordSet = true;
 };
 
 /** Needs the document loaded with .select('+passwordHash') */
@@ -43,6 +50,8 @@ userSchema.methods.toPublic = function toPublic() {
     name: this.name,
     email: this.email,
     profileCompleted: this.profileCompleted,
+    hasPassword: this.passwordSet !== false, // false → Settings shows "Set a password" (no current password)
+    google: Boolean(this.googleId), // signs in with Google too
     createdAt: this.createdAt,
   };
 };

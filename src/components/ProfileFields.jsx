@@ -14,8 +14,7 @@ import {
   GAP_MIN,
   SKILL_SUGGESTIONS,
 } from '../utils/constants.js';
-import { formatBytes, maskEmail, normalizeUrl } from '../utils/format.js';
-import { replyRoutingText } from '../utils/sendQueue.js';
+import { formatBytes, normalizeUrl } from '../utils/format.js';
 import { formatDateTime, humanizeMinutes } from '../utils/timeAgo.js';
 
 export const TEXT_FIELDS = ['fullName', 'senderEmail', 'phone', 'portfolio', 'github', 'linkedin', 'summary'];
@@ -39,7 +38,6 @@ export function toProfileForm(profile, user) {
     projects: profile?.projects?.length ? profile.projects : DEFAULT_PROJECTS,
     dailyLimit: String(profile?.dailyLimit ?? DAILY_LIMIT_DEFAULT),
     gapMinutes: String(profile?.gapMinutes ?? GAP_DEFAULT),
-    replyToProfileEmail: Boolean(profile?.replyToProfileEmail),
   };
 }
 
@@ -51,13 +49,12 @@ function serialize(key, form) {
   if (key === 'skills') return JSON.stringify(form.skills);
   if (key === 'projects') return JSON.stringify(cleanProjects(form.projects));
   if (key === 'dailyLimit' || key === 'gapMinutes') return String(Number(form[key]));
-  if (key === 'replyToProfileEmail') return form[key] ? 'true' : 'false';
   if (['portfolio', 'github', 'linkedin'].includes(key)) return normalizeUrl(form[key]);
   if (key === 'senderEmail') return form[key].trim().toLowerCase();
   return String(form[key]).trim();
 }
 
-const ALL_KEYS = [...TEXT_FIELDS, 'skills', 'projects', 'dailyLimit', 'gapMinutes', 'replyToProfileEmail'];
+const ALL_KEYS = [...TEXT_FIELDS, 'skills', 'projects', 'dailyLimit', 'gapMinutes'];
 
 /** Keys whose value differs from `initial` (compared as they'd be sent) */
 export function changedKeys(form, initial) {
@@ -96,42 +93,8 @@ export function Field({ id, label, required, hint, hintTone, error, children, cl
 
 // ------------------------------------------------------------------ sections
 
-/**
- * Sender Gmail ≠ SMTP_USER → where company replies land + the opt-in Reply-To checkbox (default off).
- * `savedSender` = senderEmail as saved; until a change is saved, the masked addresses are compared.
- */
-export function ReplyRoutingField({ form, set, queue, savedSender, idPrefix = 'pf' }) {
-  if (!queue?.from) return null;
-  const typed = form.senderEmail.trim().toLowerCase();
-  const mismatch = typed === savedSender ? queue.senderMismatch : Boolean(typed) && maskEmail(typed) !== queue.from;
-  const routing = replyRoutingText(queue, { mismatch, replyTo: form.replyToProfileEmail ? maskEmail(typed) : null });
-  if (!routing) return null;
-  const id = `${idPrefix}-replyToProfileEmail`;
-  return (
-    <div className={`notice notice--${routing.tone} reply-routing`} role="status">
-      <Icon name={routing.tone === 'warning' ? 'alert' : 'info'} size={16} />
-      <div className="reply-routing__body">
-        <strong>{routing.text}</strong>
-        <label className="check-row" htmlFor={id}>
-          <input
-            id={id}
-            type="checkbox"
-            className="checkbox"
-            checked={form.replyToProfileEmail}
-            onChange={(e) => set('replyToProfileEmail')(e.target.checked)}
-          />
-          Use my Profile email as Reply-To
-        </label>
-        <span className="reply-routing__note">
-          Default off. When on, company replies go to {typed || 'your Profile email'} — those replies will
-          <strong>NOT</strong> show in Replies (the app only reads the SMTP_USER inbox).
-        </span>
-      </div>
-    </div>
-  );
-}
-
-export function BasicFields({ form, set, errors, idPrefix = 'pf' }) {
+/** `senderLocked`: a Gmail is connected (Profile → Sending Gmail) → it IS the sender address, not editable here */
+export function BasicFields({ form, set, errors, idPrefix = 'pf', senderLocked = false }) {
   const id = (k) => `${idPrefix}-${k}`;
   return (
     <div className="form-grid">
@@ -149,7 +112,11 @@ export function BasicFields({ form, set, errors, idPrefix = 'pf' }) {
         label="Sender Gmail"
         required
         error={errors.senderEmail}
-        hint="Emails are sent from SMTP_USER; this name/email is only used for the signature"
+        hint={
+          senderLocked
+            ? 'Your connected Sending Gmail — change it there'
+            : 'Used in the signature. Connect this Gmail under "Sending Gmail" so emails go out from it'
+        }
       >
         <input
           id={id('senderEmail')}
@@ -159,6 +126,7 @@ export function BasicFields({ form, set, errors, idPrefix = 'pf' }) {
           onChange={set('senderEmail')}
           placeholder="you@gmail.com"
           autoComplete="email"
+          readOnly={senderLocked}
         />
       </Field>
       <Field id={id('phone')} label="Phone" error={errors.phone} hint="Added under your name in the sign-off">

@@ -9,7 +9,9 @@ import Icon from './Icon.jsx';
 import { Spinner } from './Feedback.jsx';
 import { plural } from '../utils/format.js';
 import { humanizeMinutes } from '../utils/timeAgo.js';
-import { offText, pausedText, untilText, replyRoutingText } from '../utils/sendQueue.js';
+import { Link } from 'react-router-dom';
+import { offText, pausedText, untilText } from '../utils/sendQueue.js';
+import { senderNote } from '../utils/gmail.js';
 
 const gapText = (s) => (s.gapSeconds < 60 ? `${s.gapSeconds} sec` : `${humanizeMinutes(s.gapSeconds / 60)}`);
 
@@ -54,6 +56,7 @@ export default function SendBar() {
   };
 
   const pr = pausedText(queue);
+  const sender = senderNote(queue);
   return (
     <section className={`send-bar ${live ? 'is-live' : 'is-test'}`} aria-label="Sending">
       <div className="send-bar__row">
@@ -117,27 +120,35 @@ export default function SendBar() {
             className={`btn ${live ? 'btn--danger-solid' : 'btn--primary'}`}
             onClick={() => setDialog(true)}
             disabled={!drafted || !queue.sendingEnabled}
-            title={!queue.sendingEnabled ? 'Gmail sending is OFF' : !drafted ? 'No "Draft ready" rows' : ''}
+            title={queue.needsGmail ? 'Connect your Gmail in Profile first' : !queue.sendingEnabled ? 'Gmail sending is OFF' : !drafted ? 'No "Draft ready" rows' : ''}
           >
             <span aria-hidden="true">✉</span> Send all drafts ({drafted})
           </button>
         </div>
       </div>
 
-      {(queue.senderMismatch || !queue.hasResume) && (
-        <div className="send-bar__notes">
-          {!queue.hasResume && (
-            <span className="send-bar__warn">
-              <Icon name="alert" size={13} /> No resume — upload one in Profile; emails cannot go without it
+      <div className="send-bar__notes">
+        {!queue.hasResume && (
+          <span className="send-bar__warn">
+            <Icon name="alert" size={13} /> No resume — upload one in Profile; emails cannot go without it
+          </span>
+        )}
+        {sender &&
+          (sender.tone !== 'info' ? (
+            <span className={sender.tone === 'error' ? 'send-bar__off' : 'send-bar__warn'}>
+              <Icon name="alert" size={13} /> {sender.text}{' '}
+              {sender.connect && (
+                <Link to="/app/profile" className="btn btn--sm btn--primary">
+                  Connect Gmail
+                </Link>
+              )}
             </span>
-          )}
-          {replyRoutingText(queue) && (
-            <span className={replyRoutingText(queue).tone === 'warning' ? 'send-bar__warn' : 'faint'}>
-              {replyRoutingText(queue).text}
+          ) : (
+            <span className="faint">
+              <Icon name="mail" size={13} /> {sender.text}
             </span>
-          )}
-        </div>
-      )}
+          ))}
+      </div>
 
       {dialog && (
         <SendDialog

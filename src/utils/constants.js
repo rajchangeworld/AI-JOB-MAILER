@@ -24,7 +24,7 @@ export const ACTIVE_STATUSES = ['finding', 'drafting', 'queued', 'sending'];
 export const LOCKED_STATUSES = ['queued', 'sending', 'sent', 'skipped'];
 // Can't be edited or moved (the backend answers 409)
 export const UNDELETABLE_STATUSES = ['queued', 'sending', 'sent'];
-// Can't be deleted or archived — Cancel first. Sent rows CAN be archived / deleted.
+// Can't be deleted — Cancel first. Sent rows CAN be deleted.
 export const BUSY_STATUSES = ['queued', 'sending'];
 
 // Automatic retries (the timing lives on the server: job.nextRetryAt)

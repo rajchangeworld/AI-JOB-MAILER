@@ -93,7 +93,6 @@ try {
     user,
     fullName: 'Aarav Mehta (test)',
     senderEmail: env.SMTP.user, // = SMTP_USER → replies come back to the inbox the app reads
-    replyToProfileEmail: false, // never a Reply-To in this test
     dailyLimit: 400,
     gapMinutes: 3,
     resume: { originalName: 'Aarav_Mehta_Test_Resume.pdf', fileName: 'smoke-resume.pdf', size: fs.statSync(path.join(UPLOADS, 'smoke-resume.pdf')).size, uploadedAt: new Date() },

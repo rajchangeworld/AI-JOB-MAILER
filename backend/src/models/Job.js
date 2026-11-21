@@ -19,7 +19,7 @@ export const JOB_STATUSES = [
 
 // In the send pipeline or already delivered: no edit or reorder
 export const LOCKED_STATUSES = ['queued', 'sending', 'sent'];
-// On its way out: no delete or archive either (Cancel first). Sent rows can be archived / deleted.
+// On its way out: no delete either (Cancel first). Sent rows can be deleted.
 export const BUSY_STATUSES = ['queued', 'sending'];
 
 // Automatic retries (timed on the server through `nextRetryAt`, so a restart doesn't lose them)
@@ -55,14 +55,14 @@ const jobSchema = new mongoose.Schema(
     // sending
     queuedAt: { type: Date },
     sentMode: { type: String, enum: ['', 'test', 'live'], default: '' }, // test = went to SEND_TEST_TO
-    messageId: { type: String, default: '' }, // for matching replies later
+    sentFrom: { type: String, lowercase: true, trim: true, default: '' }, // the Gmail it went out from ('' = SMTP_USER, before this field)
+    messageId: { type: String, default: '' }, // for matching replies later (our Message-ID)
+    messageIdAlt: { type: String, default: '' }, // Gmail API: the Message-ID Gmail actually used, if it replaced ours
+    gmailId: { type: String, default: '' }, // Gmail API: Gmail's id of the sent message
     sendAttempts: { type: Number, default: 0 },
     lastSendError: { type: String, default: '' }, // technical detail; `error` has the short readable reason
     // replies
     draftEdited: { type: Boolean, default: false }, // subject/body changed by hand since the last AI draft
-    // archive: only hides the row in the app — sending, counts and duplicate checks treat it like any other row
-    archived: { type: Boolean, default: false },
-    archivedAt: { type: Date },
     // "Send again": a confirmed copy of a sent row; ONLY these skip the one-email-per-company check
     allowDuplicate: { type: Boolean, default: false },
     copyOf: { type: mongoose.Schema.Types.ObjectId, ref: 'Job', default: null },
@@ -117,8 +117,6 @@ jobSchema.methods.toPublic = function toPublic() {
     sentMode: this.sentMode || '',
     sendAttempts: this.sendAttempts || 0,
     draftEdited: Boolean(this.draftEdited),
-    archived: Boolean(this.archived),
-    archivedAt: this.archivedAt || null,
     allowDuplicate: Boolean(this.allowDuplicate),
     copyOf: this.copyOf ? String(this.copyOf) : null,
     nextRetryAt: this.nextRetryAt || null,

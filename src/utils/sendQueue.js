@@ -16,7 +16,9 @@ export function pausedText(status) {
     case 'daily_limit':
       return { title: `Daily limit (${status.dailyLimit}) reached`, help: `Resumes on its own after ${until}` };
     case 'smtp_auth':
-      return { title: 'Gmail App Password is wrong', help: 'Fix SMTP_PASS in backend/.env, restart the backend, then Resume' };
+      return status.fromSource === 'profile'
+        ? { title: 'Gmail login failed', help: 'Connect your Gmail again in Profile (Change password), then Resume' }
+        : { title: 'Gmail App Password is wrong', help: 'Fix SMTP_PASS in backend/.env, restart the backend, then Resume' };
     case 'gmail_limit':
       return { title: 'Gmail paused sending (limit)', help: `Resumes on its own after ${until} — nothing to do until then` };
     case 'no_resume':
@@ -28,6 +30,8 @@ export function pausedText(status) {
 
 /** Why sending is OFF (SMTP), and what to do */
 export function offText(status) {
+  // the user's own Gmail (login failed / Google access expired), or no Gmail connected at all
+  if ((status?.fromSource === 'profile' || status?.fromSource === 'none') && status.smtpMessage) return status.smtpMessage;
   switch (status?.smtpReason) {
     case 'auth':
       return 'Gmail login failed — check SMTP_USER / SMTP_PASS (App Password) in backend/.env, then restart the backend';
@@ -40,16 +44,6 @@ export function offText(status) {
     default:
       return 'Gmail sending OFF — set SMTP_USER / SMTP_PASS in backend/.env (check: node backend/scripts/check-env.mjs)';
   }
-}
-
-/**
- * senderEmail ≠ SMTP_USER → where company replies land. Same words as the send dialog (backend).
- * `status`: GET /jobs/queue-status · `replyTo`: masked Reply-To in use, or null → { tone, text } | null
- */
-export function replyRoutingText(status, { mismatch = status?.senderMismatch, replyTo = status?.replyTo } = {}) {
-  if (!status || !mismatch) return null;
-  if (replyTo) return { tone: 'warning', text: `Reply-To ON: company replies will go to ${replyTo} — they will NOT show in the app` };
-  return { tone: 'info', text: `Company replies will come to SMTP_USER (${status.from}) — the app reads that inbox` };
 }
 
 /** Sidebar dot + label */

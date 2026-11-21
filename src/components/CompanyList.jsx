@@ -33,14 +33,13 @@ function deleteMessage(list) {
     );
   }
   if (threads) parts.push(threads === 1 ? 'Its reply conversation is deleted too.' : `${threads} reply conversations are deleted too.`);
-  if (!sent.length) parts.push('To only hide a row, Archive it instead.');
   return parts.join(' ');
 }
 
 /**
  * The user's companies in send order (top → bottom).
  * Drag the handle (or focus it and press ↑ / ↓) to reorder. Queued / sending / sent rows are locked.
- * Tick rows to archive / unarchive / delete several at once. "Archived" only hides rows here.
+ * Tick rows to delete several at once.
  */
 export default function CompanyList({ filter, onFilter }) {
   const { jobs, jobsLoaded, refreshJobs, patchJob, removeJob, removeJobs, replaceJobs, queue, refreshQueue } = useApp();
@@ -51,38 +50,33 @@ export default function CompanyList({ filter, onFilter }) {
   const [editId, setEditId] = useState(null);
   const [editFocus, setEditFocus] = useState(null); // field to focus when the edit drawer opens
   const [draftId, setDraftId] = useState(null);
-  const [rowBusy, setRowBusy] = useState(null); // { id, kind: 'retry' | 'delete' | 'archive' | 'again' }
+  const [rowBusy, setRowBusy] = useState(null); // { id, kind: 'retry' | 'delete' | 'again' }
   const [selected, setSelected] = useState(() => new Set());
-  const [bulkBusy, setBulkBusy] = useState(null); // 'archive' | 'unarchive' | 'delete'
+  const [bulkBusy, setBulkBusy] = useState(false); // bulk delete running
   const [drag, setDrag] = useState(null); // { id, over, after }
   const [savingOrder, setSavingOrder] = useState(false);
 
-  const showArchived = filter === 'archived';
   const query = q.trim().toLowerCase();
-  const active = useMemo(() => jobs.filter((j) => !j.archived), [jobs]);
-  const archivedCount = jobs.length - active.length;
-  const scope = useMemo(() => (showArchived ? jobs.filter((j) => j.archived) : active), [jobs, active, showArchived]);
   const counts = useMemo(() => {
     const c = {};
-    for (const j of active) c[j.status] = (c[j.status] || 0) + 1;
+    for (const j of jobs) c[j.status] = (c[j.status] || 0) + 1;
     return c;
-  }, [active]);
-  // # = place in the send order among the rows shown (archived rows are numbered on their own)
-  const position = useMemo(() => new Map(scope.map((j, i) => [j.id, i + 1])), [scope]);
+  }, [jobs]);
+  const position = useMemo(() => new Map(jobs.map((j, i) => [j.id, i + 1])), [jobs]);
   const visible = useMemo(
     () =>
-      scope.filter(
+      jobs.filter(
         (j) =>
-          (filter === 'all' || showArchived || j.status === filter) &&
+          (filter === 'all' || j.status === filter) &&
           (!query || `${j.company}\n${j.email}\n${j.about}\n${roleTitle(j.role)}`.toLowerCase().includes(query)),
       ),
-    [scope, filter, showArchived, query],
+    [jobs, filter, query],
   );
   const canReorder = filter === 'all' && !query;
   const editJob = editId ? jobs.find((j) => j.id === editId) : null;
   const draftJob = draftId ? jobs.find((j) => j.id === draftId) : null;
 
-  // selection: only rows that are on screen and can be archived / deleted right now
+  // selection: only rows that are on screen and can be deleted right now
   const selectable = useMemo(() => visible.filter((j) => !busyReason(j)), [visible]);
   useEffect(() => {
     const ok = new Set(selectable.map((j) => j.id));
@@ -173,7 +167,7 @@ export default function CompanyList({ filter, onFilter }) {
   };
 
   const moveBy = (job, dir) => {
-    const movable = active.filter((j) => !isLocked(j));
+    const movable = jobs.filter((j) => !isLocked(j));
     const target = movable[movable.findIndex((j) => j.id === job.id) + dir];
     if (!target) return;
     commitOrder(moveJob(jobs, job.id, target.id, dir > 0));
@@ -211,7 +205,7 @@ export default function CompanyList({ filter, onFilter }) {
     },
   };
 
-  // ---- delete / archive (one row)
+  // ---- delete (one row)
   const onDelete = async (job) => {
     const ok = await confirm({
       title: `Delete ${job.company}?`,
@@ -228,15 +222,6 @@ export default function CompanyList({ filter, onFilter }) {
       if (job.status === 'sent') refreshQueue();
     });
   };
-
-  const onArchive = (job, archived) =>
-    run(job, 'archive', async () => {
-      const { job: updated } = await api.archiveJob(job.id, archived);
-      patchJob(updated);
-      toast.success(archived ? `${job.company} archived — see the Archived filter` : `${job.company} is back in the list`, {
-        action: { label: 'Undo', onClick: () => api.archiveJob(job.id, !archived).then(({ job: j }) => patchJob(j), () => refreshJobs()) },
-      });
-    });
 
   // ---- Send again (a sent row → a confirmed copy with a new AI draft)
   const onSendAgain = async (job) => {
@@ -257,57 +242,52 @@ export default function CompanyList({ filter, onFilter }) {
     });
   };
 
-  // ---- bulk
-  const onBulk = async (action) => {
+  // ---- bulk delete
+  const onBulkDelete = async () => {
     const list = selectedJobs;
     if (!list.length) return;
-    if (action === 'delete') {
-      const ok = await confirm({
-        title: `Delete ${plural(list.length, 'company', 'companies')}?`,
-        message: deleteMessage(list),
-        confirmLabel: 'Delete',
-        tone: 'danger',
-        icon: 'trash',
-      });
-      if (!ok) return;
-    }
-    setBulkBusy(action);
+    const ok = await confirm({
+      title: `Delete ${plural(list.length, 'company', 'companies')}?`,
+      message: deleteMessage(list),
+      confirmLabel: 'Delete',
+      tone: 'danger',
+      icon: 'trash',
+    });
+    if (!ok) return;
+    setBulkBusy(true);
     try {
       const { done, skipped } = await api.bulkJobAction(
         list.map((j) => j.id),
-        action,
+        'delete',
       );
-      if (action === 'delete') removeJobs(done);
-      else await refreshJobs();
+      removeJobs(done);
       setSelected(new Set());
-      const verb = { archive: 'archived', unarchive: 'back in the list', delete: 'deleted' }[action];
-      const msg = `${plural(done.length, 'company', 'companies')} ${verb}`;
+      const msg = `${plural(done.length, 'company', 'companies')} deleted`;
       if (skipped.length) toast.warning(`${msg} · ${skipped.length} skipped: ${skipped[0].reason}`);
       else toast.success(msg);
-      if (action === 'delete' && list.some((j) => j.status === 'sent')) refreshQueue();
+      if (list.some((j) => j.status === 'sent')) refreshQueue();
     } catch (e) {
-      toast.error(e.message || 'Could not do that');
+      toast.error(e.message || 'Could not delete');
       refreshJobs();
     } finally {
-      setBulkBusy(null);
+      setBulkBusy(false);
     }
   };
 
   const chips = [
-    { key: 'all', label: 'All', count: active.length },
+    { key: 'all', label: 'All', count: jobs.length },
     ...STATUS_KEYS.filter((s) => counts[s] || filter === s).map((s) => ({
       key: s,
       label: STATUS[s].label,
       count: counts[s] || 0,
     })),
-    ...(archivedCount || showArchived ? [{ key: 'archived', label: 'Archived', count: archivedCount, icon: 'archive' }] : []),
   ];
 
   return (
     <section className="company-list" aria-labelledby="company-list-title">
       <div className="list-head">
         <h2 id="company-list-title">
-          Your list <span className="faint">({active.length})</span>
+          Your list <span className="faint">({jobs.length})</span>
         </h2>
         <span className="order-hint">
           <Icon name="grip" size={14} />
@@ -315,7 +295,7 @@ export default function CompanyList({ filter, onFilter }) {
         </span>
         {savingOrder && <Spinner className="faint" />}
       </div>
-      {jobs.length > 0 && <AiStatusLine jobs={active} />}
+      {jobs.length > 0 && <AiStatusLine jobs={jobs} />}
 
       {jobs.length > 0 && (
         <div className="toolbar">
@@ -328,7 +308,6 @@ export default function CompanyList({ filter, onFilter }) {
                 aria-pressed={filter === c.key}
                 onClick={() => onFilter(c.key)}
               >
-                {c.icon && <Icon name={c.icon} size={13} />}
                 {c.label} <span className="chip__count">{c.count}</span>
               </button>
             ))}
@@ -347,30 +326,14 @@ export default function CompanyList({ filter, onFilter }) {
         </div>
       )}
 
-      {showArchived && (
-        <p className="faint text-sm archive-note">
-          <Icon name="archive" size={13} /> Archived rows are only hidden from the list. They still count for the
-          one-email-per-company check, and an archived draft still goes out with “Send all drafts”.
-        </p>
-      )}
-
       {selectedJobs.length > 0 && (
         <div className="bulk-bar" role="region" aria-label="Selected companies">
           <strong>{selectedJobs.length} selected</strong>
           <span className="spacer" />
-          {showArchived ? (
-            <button type="button" className="btn btn--sm" onClick={() => onBulk('unarchive')} disabled={Boolean(bulkBusy)}>
-              {bulkBusy === 'unarchive' ? <Spinner /> : <Icon name="archive" size={13} />} Unarchive
-            </button>
-          ) : (
-            <button type="button" className="btn btn--sm" onClick={() => onBulk('archive')} disabled={Boolean(bulkBusy)}>
-              {bulkBusy === 'archive' ? <Spinner /> : <Icon name="archive" size={13} />} Archive
-            </button>
-          )}
-          <button type="button" className="btn btn--sm btn--danger-outline" onClick={() => onBulk('delete')} disabled={Boolean(bulkBusy)}>
-            {bulkBusy === 'delete' ? <Spinner /> : <Icon name="trash" size={13} />} Delete
+          <button type="button" className="btn btn--sm btn--danger-outline" onClick={onBulkDelete} disabled={bulkBusy}>
+            {bulkBusy ? <Spinner /> : <Icon name="trash" size={13} />} Delete
           </button>
-          <button type="button" className="btn btn--sm btn--ghost" onClick={() => setSelected(new Set())} disabled={Boolean(bulkBusy)}>
+          <button type="button" className="btn btn--sm btn--ghost" onClick={() => setSelected(new Set())} disabled={bulkBusy}>
             Clear
           </button>
         </div>
@@ -387,8 +350,8 @@ export default function CompanyList({ filter, onFilter }) {
       ) : !visible.length ? (
         <div className="card">
           <EmptyState
-            icon={showArchived ? 'archive' : 'search'}
-            title={showArchived && !query ? 'Nothing archived' : 'Nothing found'}
+            icon="search"
+            title="Nothing found"
             compact
             action={
               <button
@@ -399,11 +362,11 @@ export default function CompanyList({ filter, onFilter }) {
                   onFilter('all');
                 }}
               >
-                {showArchived ? 'Back to the list' : 'Clear filter'}
+                Clear filter
               </button>
             }
           >
-            {showArchived && !query ? 'Archived companies show up here.' : 'No company matches this filter / search.'}
+            No company matches this filter / search.
           </EmptyState>
         </div>
       ) : (
@@ -458,17 +421,16 @@ export default function CompanyList({ filter, onFilter }) {
                   onDraft={() => setDraftId(job.id)}
                   onRetry={() => retryDraft(job)}
                   onDelete={() => onDelete(job)}
-                  onArchive={(archived) => onArchive(job, archived)}
                   onSendAgain={() => onSendAgain(job)}
                   busy={busyFor(job)}
                 />
               ))}
             </tbody>
           </table>
-          {!canReorder && !showArchived && (
+          {!canReorder && (
             <div className="table-footer">
               <span>
-                Showing {visible.length} of {active.length}
+                Showing {visible.length} of {jobs.length}
               </span>
               <span>Clear the filter / search to reorder</span>
             </div>
@@ -533,7 +495,6 @@ function CompanyRow({
   onDraft,
   onRetry,
   onDelete,
-  onArchive,
   onSendAgain,
   busy,
   onCancel,
@@ -541,8 +502,8 @@ function CompanyRow({
   queueText,
 }) {
   const locked = isLocked(job);
-  const movable = canReorder && !locked && !job.archived;
-  const busyTip = busyReason(job); // queued / sending: no delete / archive
+  const movable = canReorder && !locked;
+  const busyTip = busyReason(job); // queued / sending: no delete
   const retry = retryInfo(job);
   const dropping = drag && drag.over === job.id && drag.id !== job.id;
   const cls = [
@@ -553,13 +514,11 @@ function CompanyRow({
     .filter(Boolean)
     .join(' ');
 
-  const handleTip = job.archived
-    ? 'Archived — unarchive to move it'
-    : locked
-      ? `${STATUS[job.status].label} — cannot be moved`
-      : canReorder
-        ? 'Drag, or press ↑ ↓'
-        : 'Clear the filter to reorder';
+  const handleTip = locked
+    ? `${STATUS[job.status].label} — cannot be moved`
+    : canReorder
+      ? 'Drag, or press ↑ ↓'
+      : 'Clear the filter to reorder';
 
   const role = roleTitle(job.role);
   const pill =
@@ -622,7 +581,6 @@ function CompanyRow({
             {job.about}
           </div>
         )}
-        {job.archived && job.archivedAt && <div className="cell-sub">Archived {sentDate(job.archivedAt)}</div>}
         {job.error &&
           (job.status === 'pending' ? (
             // draft / search failed, AI or finder off, a limit: yellow; a retry is either scheduled or one click away
@@ -737,19 +695,6 @@ function CompanyRow({
               <Icon name="pencil" size={14} />
             </button>
           )}
-          <TipWrap tip={busyTip}>
-            <button
-              type="button"
-              className="btn btn--sm btn--ghost btn--icon"
-              onClick={() => onArchive(!job.archived)}
-              disabled={Boolean(busyTip) || Boolean(busy)}
-              aria-label={busyTip ? `${job.company}: ${busyTip}` : `${job.archived ? 'Unarchive' : 'Archive'} ${job.company}`}
-              data-tip={busyTip ? undefined : job.archived ? 'Unarchive' : 'Archive (hide from the list)'}
-              data-tip-pos="end"
-            >
-              {busy === 'archive' ? <Spinner /> : <Icon name="archive" size={14} />}
-            </button>
-          </TipWrap>
           <TipWrap tip={busyTip}>
             <button
               type="button"

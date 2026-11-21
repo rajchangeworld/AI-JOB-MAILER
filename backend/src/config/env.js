@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { keyStatus, loadEnvFile } from './envFile.js';
+import { encKeyStatus } from '../utils/secretBox.js';
 
 // backend/ — from this file's location, so it works whatever folder a script is started from
 export const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -9,7 +10,18 @@ export const ENV_FILE = path.resolve(ROOT_DIR, '.env');
 const loaded = loadEnvFile(ENV_FILE); // last non-empty value per key; shell variables win
 
 /** For the startup log: 'set' / 'empty' / 'missing' + duplicate count per key. Never values. */
-export const SECRET_KEYS = ['GROQ_API_KEY', 'TAVILY_API_KEY', 'SMTP_USER', 'SMTP_PASS', 'SEND_MODE', 'SEND_TEST_TO'];
+export const SECRET_KEYS = [
+  'GROQ_API_KEY',
+  'TAVILY_API_KEY',
+  'SMTP_USER',
+  'SMTP_PASS',
+  'SEND_MODE',
+  'SEND_TEST_TO',
+  'SMTP_ENC_KEY',
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
+  'SMTP_FALLBACK_USERS',
+];
 export const envReport = {
   file: ENV_FILE,
   found: loaded.found,
@@ -74,6 +86,14 @@ const TAVILY_MONTHLY_CREDITS = intSetting('TAVILY_MONTHLY_CREDITS', 1000, 1, 10_
 const IMAP_PORT = intSetting('IMAP_PORT', 993, 1, 65535);
 const REPLY_POLL_MINUTES = intSetting('REPLY_POLL_MINUTES', 3, 1, 60);
 
+// Google sign-in + "Connect with Google" (OAuth client from Google Cloud). Both empty → the server runs, Google
+// buttons are disabled. npm run setup-google --prefix backend writes them.
+const GOOGLE_CLIENT_ID = get('GOOGLE_CLIENT_ID');
+const GOOGLE_CLIENT_SECRET = get('GOOGLE_CLIENT_SECRET');
+// App login emails that may send from SMTP_USER when they haven't connected their own Gmail (the server owner).
+// Everyone else must connect a Gmail in Profile. Empty → nobody uses SMTP_USER for applications.
+const SMTP_FALLBACK_USERS = [...new Set(get('SMTP_FALLBACK_USERS').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))];
+
 // Sending. SAFETY: anything but exactly "live" means TEST mode — every email goes to SEND_TEST_TO instead.
 const SEND_MODE_RAW = get('SEND_MODE').toLowerCase();
 const SEND_MODE = SEND_MODE_RAW === 'live' ? 'live' : 'test';
@@ -132,5 +152,17 @@ export const env = Object.freeze({
   FIND_MAX_CREDITS,
   TAVILY_MONTHLY_CREDITS,
   FINDER_ENABLED: Boolean(TAVILY_API_KEY && GROQ_API_KEY),
+  // Gmail App Passwords connected in Profile are encrypted with SMTP_ENC_KEY. Only its status is kept here —
+  // the key itself is read where it is used (utils/secretBox.js). Missing → the server runs, Connect is disabled.
+  SMTP_ENC_KEY_STATUS: encKeyStatus(get('SMTP_ENC_KEY')),
+  GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET,
+  GOOGLE_ENABLED: Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET),
+  // Google sends the user back here (login AND "Connect with Google"). In dev it's the FRONTEND origin: Vite proxies
+  // /api to the backend, so the session cookie is set on the same origin as everything else.
+  GOOGLE_REDIRECT_URI:
+    get('GOOGLE_REDIRECT_URI') ||
+    `${(get('FRONTEND_URL', 'http://localhost:5173').split(',')[0] || 'http://localhost:5173').trim().replace(/\/$/, '')}/api/auth/google/callback`,
+  SMTP_FALLBACK_USERS,
   UPLOAD_DIR: get('UPLOAD_DIR') ? path.resolve(get('UPLOAD_DIR')) : path.join(ROOT_DIR, 'uploads', 'resumes'), // override: tests
 });

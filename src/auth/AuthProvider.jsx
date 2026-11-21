@@ -168,6 +168,7 @@ export function AuthProvider({ children }) {
   const changePassword = useCallback(async (data) => {
     const res = await api.changePassword(data);
     if (res.accessToken) setAccessToken(res.accessToken);
+    if (res.user) setState((s) => (s.user ? { ...s, user: { ...s.user, ...res.user } } : s)); // hasPassword: true
     return res;
   }, []);
 
@@ -184,6 +185,11 @@ export function AuthProvider({ children }) {
     return res;
   }, []);
 
+  /** A profile the server already saved (e.g. after connecting / disconnecting the Sending Gmail) */
+  const applyProfile = useCallback((profile) => {
+    if (profile) setState((s) => ({ ...s, profile }));
+  }, []);
+
   const value = useMemo(
     () => ({
       ...state,
@@ -195,9 +201,10 @@ export function AuthProvider({ children }) {
       logoutAll,
       changePassword,
       saveProfile,
+      applyProfile,
       currentPath: () => locRef.current.pathname + locRef.current.search,
     }),
-    [state, login, signup, resetPassword, logout, logoutAll, changePassword, saveProfile],
+    [state, login, signup, resetPassword, logout, logoutAll, changePassword, saveProfile, applyProfile],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

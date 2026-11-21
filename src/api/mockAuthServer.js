@@ -266,7 +266,6 @@ async function saveProfile(user, form) {
   const patch = {};
   for (const k of PROFILE_FIELDS) if (form.has(k)) patch[k] = String(form.get(k)).trim();
   for (const k of ['dailyLimit', 'gapMinutes']) if (form.has(k)) patch[k] = Number(form.get(k));
-  if (form.has('replyToProfileEmail')) patch.replyToProfileEmail = form.get('replyToProfileEmail') === 'true';
   for (const k of ['skills', 'projects']) {
     if (form.has(k)) {
       try {
@@ -301,7 +300,7 @@ async function saveProfile(user, form) {
     projects: [],
     dailyLimit: 400,
     gapMinutes: 3,
-    replyToProfileEmail: false,
+    gmail: MOCK_GMAIL_OFF,
     resumeName: null,
     resumeSize: null,
     resumeUploadedAt: null,
@@ -315,6 +314,30 @@ async function saveProfile(user, form) {
   const profileCompleted = Boolean(profile.fullName && profile.senderEmail && profile.resumeName);
   updateUser(user.id, { profile, profileCompleted });
   return json(200, { profile, profileCompleted });
+}
+
+// ---------------------------------------------------------------- Sending Gmail (mock: no real login, no password kept)
+const MOCK_GMAIL_OFF = { connected: false, email: '', status: '', connectedAt: null, error: '', keyReady: true, keyStatus: 'set' };
+
+function connectGmail(user, body) {
+  const current = user.profile?.gmail || MOCK_GMAIL_OFF;
+  const email = String(body.email || '').trim().toLowerCase() || current.address || '';
+  const pass = String(body.appPassword || '').replace(/\s+/g, '');
+  const errors = {};
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) errors.email = 'Enter a valid email address';
+  if (!/^[A-Za-z0-9]{16}$/.test(pass)) errors.appPassword = 'App Password = 16 letters (spaces are fine)';
+  if (Object.keys(errors).length) return fail(400, 'Please fix the highlighted fields', errors);
+  const [local, domain] = email.split('@');
+  const gmail = { ...MOCK_GMAIL_OFF, connected: true, email: `${local[0]}***@${domain}`, address: email, status: 'connected', connectedAt: nowIso() };
+  const profile = { ...(user.profile || {}), senderEmail: email, gmail };
+  updateUser(user.id, { profile });
+  return json(200, { profile: { ...profile, gmail: { ...gmail, address: undefined } } });
+}
+
+function disconnectGmail(user) {
+  const profile = { ...(user.profile || {}), gmail: MOCK_GMAIL_OFF };
+  updateUser(user.id, { profile });
+  return json(200, { profile });
 }
 
 // ---------------------------------------------------------------- router
@@ -339,6 +362,8 @@ export async function mockAuthFetch(url, init = {}) {
       return forgotPassword(body);
     case 'POST /auth/reset-password':
       return resetPassword(body);
+    case 'GET /auth/providers':
+      return json(200, { google: false }); // mock auth: no Google
     default:
       break;
   }
@@ -358,6 +383,12 @@ export async function mockAuthFetch(url, init = {}) {
       return json(200, { profile: user.profile, profileCompleted: Boolean(user.profileCompleted) });
     case 'POST /profile':
       return saveProfile(user, init.body);
+    case 'POST /profile/gmail':
+      return connectGmail(user, body);
+    case 'DELETE /profile/gmail':
+      return disconnectGmail(user);
+    case 'GET /profile/gmail/google/start':
+      return fail(503, 'Google login is not set up yet (mock auth)');
     case 'GET /profile/resume': {
       if (!user.profile?.resumeName) return fail(404, 'No resume uploaded yet');
       const blob = resumes.get(user.id) || placeholderPdf(user.profile.fullName || user.name, user.profile.resumeName);

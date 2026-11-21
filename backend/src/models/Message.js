@@ -22,6 +22,8 @@ const messageSchema = new mongoose.Schema(
     mailbox: { type: String, default: '' },
     isBounce: { type: Boolean, default: false },
     sentMode: { type: String, enum: ['', 'test', 'live'], default: '' }, // replies sent from the app
+    messageIdAlt: { type: String, default: '' }, // Gmail API: the Message-ID Gmail actually used, if it replaced ours
+    gmailId: { type: String, default: '' }, // Gmail API: Gmail's id (sent replies) / the inbox message's id
   },
   { timestamps: true }
 );

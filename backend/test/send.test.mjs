@@ -18,6 +18,8 @@ const SRC = new URL('../src', import.meta.url).pathname;
 const { env } = await import(`${SRC}/config/env.js`);
 const msg = await import(`${SRC}/services/emailMessage.js`);
 const sw = await import(`${SRC}/services/sendWorker.js`);
+// these tests are about the queue, not about who may use SMTP_USER: every test user may (see google.test.mjs)
+(await import(`${SRC}/services/mailAccount.js`)).__setMailAccountDeps({ fallbackAllowed: async () => true });
 const jobsCtl = await import(`${SRC}/controllers/jobs.controller.js`);
 const { Job } = await import(`${SRC}/models/Job.js`);
 const { Profile } = await import(`${SRC}/models/Profile.js`);
@@ -105,13 +107,12 @@ console.log('── message');
   const t = msg.buildMessage({ job, profile, mode: 'test' });
   check(t.to === 'inbox.owner@example.com' && t.subject === '[TEST → careers@acme.com] Application for Backend Developer – Aarav Mehta', 'TEST: To = SEND_TEST_TO, subject "[TEST → <real recipient>] …"');
   check(t.from.name === 'Aarav Mehta' && t.from.address === 'sender.account@gmail.com' && !('replyTo' in t), 'From "<fullName>" <SMTP_USER>; DEFAULT: no Reply-To even though senderEmail differs (replies → SMTP_USER)');
-  const opt = msg.buildMessage({ job, profile: { ...profile, replyToProfileEmail: true }, mode: 'test' });
-  check(opt.replyTo === 'aarav.personal@example.com', 'opt-in (replyToProfileEmail) → Reply-To = senderEmail');
-  const same = msg.buildMessage({ job, profile: { ...profile, senderEmail: 'Sender.Account@gmail.com', replyToProfileEmail: true }, mode: 'test' });
-  check(!('replyTo' in same), 'opt-in but senderEmail = SMTP_USER → still no Reply-To');
+  const own = msg.buildMessage({ job, profile: { ...profile, replyToProfileEmail: true }, mode: 'test', from: 'Riya.Own@Gmail.com' });
+  check(own.from.address === 'riya.own@gmail.com' && /@gmail\.com>$/.test(own.messageId) && !('replyTo' in own), "From = the sending account (the user's own Gmail); never a Reply-To (the old option is gone)");
+  const ws = msg.buildMessage({ job, profile, mode: 'test', from: 'hr.me@acme-labs.io' });
+  check(/^<[0-9a-f-]{36}@acme-labs\.io>$/.test(ws.messageId), 'Message-ID domain = the sending account\'s domain', ws.messageId);
   const parse = (await import(`${SRC}/utils/validate.js`)).parseProfileBody;
-  check(parse({ replyToProfileEmail: 'true' }).updates.replyToProfileEmail === true && parse({ replyToProfileEmail: 'false' }).updates.replyToProfileEmail === false && parse({ replyToProfileEmail: 'maybe' }).errors.replyToProfileEmail, 'profile field replyToProfileEmail: "true"/"false" parsed, junk rejected');
-  check(new Profile({ user: new mongoose.Types.ObjectId() }).replyToProfileEmail === false, 'profile default: replyToProfileEmail = false');
+  check(!('replyToProfileEmail' in parse({ replyToProfileEmail: 'true' }).updates) && !('replyToProfileEmail' in new Profile({ user: new mongoose.Types.ObjectId() }).toPublic()), 'the Reply-To option is gone (not parsed, not in the profile)');
   check(t.text === job.body, 'text = body as-is');
   check(t.html.includes('<a href="https://aaravmehta.dev">https://aaravmehta.dev</a>') && t.html.includes('<a href="https://github.com/aaravmehta">github.com/aaravmehta</a>.') && t.html.includes('&lt;b&gt;no&lt;/b&gt; &amp; &quot;quotes&quot;') && (t.html.match(/<br>/g) || []).length === 2, 'html: escaped, links clickable (trailing "." kept outside), newlines → <br>');
   check(!/<img|unsubscribe|track/i.test(t.html) && /font-family/.test(t.html), 'html: simple font, no images / tracking / unsubscribe');
@@ -133,9 +134,9 @@ console.log('\n── start + order + gap');
   const pre = await sw.previewSend(u);
   check(pre.drafted === 4 && pre.willQueue === 3 && pre.lowConfidence === 1 && pre.mode === 'test' && pre.etaMinutes === 6, 'preview: 4 drafted, 3 will queue (low excluded), ETA (3-1)×3 = 6 min', JSON.stringify({ willQueue: pre.willQueue, eta: pre.etaMinutes }));
   check(pre.warnings.some((w) => w.startsWith('TEST mode — all emails go to i***@example.com')), 'preview warnings: TEST mode (masked)');
-  check(pre.warnings.includes('Company replies will come to SMTP_USER (s***@gmail.com) — the app reads that inbox'), 'send dialog warning: senderEmail ≠ SMTP_USER → "Company replies will come to SMTP_USER (s***@gmail.com) — the app reads that inbox"');
+  check(pre.warnings.includes('Emails will go from s***@gmail.com for now — connect your Gmail in Profile'), 'no Gmail connected → send dialog: "Emails will go from <masked SMTP_USER> for now — connect your Gmail in Profile"');
   const qs = await sw.getQueueStatus(u);
-  check(qs.senderMismatch === true && qs.replyTo === null, 'queue-status: senderMismatch true, replyTo null (default)');
+  check(qs.from === 's***@gmail.com' && qs.fromSource === 'env' && qs.senderWarning === 'Emails will go from s***@gmail.com for now — connect your Gmail in Profile' && !('senderMismatch' in qs) && !('replyTo' in qs), 'queue-status: From = SMTP_USER (masked) + the same warning');
   const r = await sw.startSending(u);
   check(r.queued === 3 && (await st(low._id)) === 'drafted', 'Send → 3 queued, low-confidence left as drafted');
   await tick();
@@ -367,21 +368,6 @@ console.log('\n── two users, edits / deletes while queued, missing resume mi
   check(s.paused && s.pausedReason === 'no_resume' && sent.length === 0, 'resume deleted mid-run → paused "no_resume", nothing sent');
 }
 
-console.log('\n── Reply-To opt-in');
-{
-  await reset();
-  const u = await mkUser({ replyToProfileEmail: true });
-  const j = await mkJob(u, 'OptIn');
-  const pre = await sw.previewSend(u);
-  check(pre.warnings.includes('Reply-To ON: company replies will go to a***@example.com — they will NOT show in the app') && !pre.warnings.some((w) => w.startsWith('Company replies will come to SMTP_USER')), 'opt-in → send dialog warns replies will NOT show in the app');
-  check((await sw.getQueueStatus(u)).replyTo === 'a***@example.com', 'queue-status: replyTo masked');
-  await sw.startSending(u);
-  await tick();
-  check(sent.length === 1 && sent[0].replyTo === 'aarav.personal@example.com' && (await st(j._id)) === 'sent', 'opt-in → the queued send carries Reply-To = senderEmail');
-  const u2 = await mkUser({ senderEmail: 'sender.account@gmail.com' });
-  check(!(await sw.previewSend(u2)).warnings.some((w) => /Company replies|Reply-To ON/.test(w)) && (await sw.getQueueStatus(u2)).senderMismatch === false, 'senderEmail = SMTP_USER → no reply warning');
-}
-
 // LIVE mode in its own process (env is read once): real To, no prefix
 {
   const code = `
@@ -411,6 +397,7 @@ console.log('\n── Reply-To opt-in');
     const SRC = ${JSON.stringify(SRC)};
     const { env } = await import(SRC + '/config/env.js');
     const sw = await import(SRC + '/services/sendWorker.js');
+    (await import(SRC + '/services/mailAccount.js')).__setMailAccountDeps({ fallbackAllowed: async () => true });
     const { Job } = await import(SRC + '/models/Job.js');
     const { Profile } = await import(SRC + '/models/Profile.js');
     const mongoose = Job.base;

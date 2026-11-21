@@ -6,13 +6,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnvText } from '../src/config/envFile.js';
+import { encKeyStatus } from '../src/utils/secretBox.js';
+import { isClientId, isClientSecret, parseFallbackUsers } from './lib/googleSetup.mjs';
 
 const BACKEND_DIR = process.env.CHECK_ENV_BACKEND_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENV_PATH = path.resolve(BACKEND_DIR, '.env');
 const FRONTEND_ENVS = ['.env', '.env.local'].map((f) => path.resolve(BACKEND_DIR, '..', f));
 
 const REQUIRED = ['GROQ_API_KEY', 'TAVILY_API_KEY'];
-const OPTIONAL = ['SMTP_USER', 'SMTP_PASS', 'SEND_MODE', 'SEND_TEST_TO'];
+const OPTIONAL = ['SMTP_USER', 'SMTP_PASS', 'SEND_MODE', 'SEND_TEST_TO', 'SMTP_ENC_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'SMTP_FALLBACK_USERS'];
 const EXPECTED = [...REQUIRED, ...OPTIONAL];
 const PREFIX = { GROQ_API_KEY: 'gsk_', TAVILY_API_KEY: 'tvly-' }; // public key formats, not secrets
 const STEM = {
@@ -22,6 +24,10 @@ const STEM = {
   SMTP_PASS: /smtp.?pass/i,
   SEND_MODE: /send.?mode/i,
   SEND_TEST_TO: /send.?test/i,
+  SMTP_ENC_KEY: /enc.?key/i,
+  GOOGLE_CLIENT_ID: /google.?client.?id/i,
+  GOOGLE_CLIENT_SECRET: /google.?(client.?)?secret/i,
+  SMTP_FALLBACK_USERS: /fallback/i,
 };
 // What each optional key is for (shown when it won't load)
 const PURPOSE = {
@@ -29,6 +35,10 @@ const PURPOSE = {
   SMTP_PASS: 'needed for sending: a 16-character Gmail App Password',
   SEND_MODE: 'missing = TEST mode (safe default)',
   SEND_TEST_TO: 'needed in TEST mode: where test emails go',
+  SMTP_ENC_KEY: 'needed to connect a Gmail in Profile — run: npm run gen-key --prefix backend',
+  GOOGLE_CLIENT_ID: '"Continue with Google" + "Connect with Google" — run: npm run setup-google --prefix backend',
+  GOOGLE_CLIENT_SECRET: '"Continue with Google" + "Connect with Google" — run: npm run setup-google --prefix backend',
+  SMTP_FALLBACK_USERS: 'who may send from SMTP_USER without their own Gmail — run: npm run setup-google --prefix backend',
 };
 
 const warnings = [];
@@ -139,7 +149,7 @@ for (const f of FRONTEND_ENVS) {
   }
   const p = parseEnvText(t);
   for (const l of p.lines) {
-    if (l.key && /^(TAVILY_|GROQ_|SMTP_(USER|PASS)|SEND_(MODE|TEST_TO))/i.test(l.key)) {
+    if (l.key && /^(TAVILY_|GROQ_|GOOGLE_|SMTP_(USER|PASS|ENC_KEY|FALLBACK_USERS)|SEND_(MODE|TEST_TO))/i.test(l.key)) {
       warn(`${path.basename(f)} in the FRONTEND folder has ${l.key} on line ${l.line} — wrong file, the backend never reads it; move it to backend/.env`);
       const target = EXPECTED.includes(l.key) ? l.key : lookalike(l.key);
       if (target) note(target, `it's in the frontend folder's ${path.basename(f)} (line ${l.line}) — move that line to backend/.env`);
@@ -212,12 +222,26 @@ for (const key of EXPECTED) {
     if (key === 'SEND_TEST_TO' && !/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[a-z]{2,}$/i.test(value.trim())) {
       line += ' ⚠ but it is not a valid email address';
     }
+    if (key === 'GOOGLE_CLIENT_ID' && !isClientId(value)) line += ' ⚠ but it does not end with .apps.googleusercontent.com';
+    if (key === 'GOOGLE_CLIENT_SECRET' && !isClientSecret(value)) line += ' ⚠ but it does not look like a client secret';
+    if (key === 'SMTP_FALLBACK_USERS') {
+      const { emails, bad } = parseFallbackUsers(value);
+      line += ` → ${emails.length} app account(s) may send from SMTP_USER${bad.length ? ` ⚠ ${bad.length} entr${bad.length === 1 ? 'y is' : 'ies are'} not an email` : ''}`;
+    }
+    if (key === 'SMTP_ENC_KEY') {
+      line += encKeyStatus(value) === 'set' ? ' → Gmail can be connected in Profile' : ' ⚠ but it is not a valid key (32 bytes, base64) — delete the line and run: npm run gen-key --prefix backend';
+    }
   } else if (key in parsed.values) {
     line = `✗ won't load — every ${key} line is EMPTY (line ${parsed.occurrences[key].join(', ')}): put the value right after the "="`;
   } else if (hints[key]) {
     line = `✗ won't load — ${hints[key]}`;
   } else {
-    line = `✗ won't load — no ${key} line in backend/.env. Add: ${key}=${PREFIX[key] || ''}…`;
+    line =
+      key === 'SMTP_ENC_KEY'
+        ? "✗ won't load — no SMTP_ENC_KEY line in backend/.env. Run: npm run gen-key --prefix backend"
+        : /^(GOOGLE_|SMTP_FALLBACK)/.test(key)
+          ? `✗ won't load — no ${key} line in backend/.env. Run: npm run setup-google --prefix backend`
+          : `✗ won't load — no ${key} line in backend/.env. Add: ${key}=${PREFIX[key] || ''}…`;
   }
   if (required && !loads) ok = false;
   console.log(`  ${pad(`${key}:`, 16)} ${line}${required || loads ? '' : `   (${PURPOSE[key]})`}`);

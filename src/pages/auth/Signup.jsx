@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../auth/useAuth.js';
 import AuthLayout, { AuthField, FormBanner } from '../../components/AuthLayout.jsx';
+import GoogleButton from '../../components/GoogleButton.jsx';
 import PasswordInput from '../../components/PasswordInput.jsx';
 import StrengthBar from '../../components/StrengthBar.jsx';
 import { Spinner } from '../../components/Feedback.jsx';
@@ -70,6 +71,7 @@ export default function Signup() {
     >
       <form className="auth__form" onSubmit={onSubmit} noValidate>
         <FormBanner>{banner}</FormBanner>
+        <GoogleButton label="Sign up with Google" />
         <AuthField id="su-name" label="Full name" error={errors.name}>
           <input
             id="su-name"

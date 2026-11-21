@@ -21,4 +21,8 @@ export const {
   getProfile,
   saveProfile,
   getResume,
+  connectGmail,
+  disconnectGmail,
+  googleConnectStart,
+  authProviders,
 } = authRest;

@@ -1,6 +1,9 @@
 // Real REST API. Every call goes through client.js (Bearer token, cookies, refresh + retry).
 // createRestApi() is also used by mock.js with a fake backend, so both share these definitions.
-import { httpClient } from './client.js';
+import { API_BASE, httpClient } from './client.js';
+
+/** "Continue with Google": a full-page visit (Google redirects back to the API, which sets the session cookie) */
+export const googleLoginUrl = `${API_BASE}/auth/google/start`;
 
 export function createRestApi({ request, refreshSession }) {
   const post = (path, body, opts) => request(path, { method: 'POST', body, ...opts });
@@ -15,12 +18,20 @@ export function createRestApi({ request, refreshSession }) {
     me: () => request('/auth/me'), // → { user }
     forgotPassword: (email) => post('/auth/forgot-password', { email }, { auth: false }), // → { ok, message }
     resetPassword: (data) => post('/auth/reset-password', data, { auth: false }), // { token, password } → { user, accessToken }
-    changePassword: (data) => post('/auth/change-password', data), // { currentPassword, newPassword } → { ok, accessToken }
+    changePassword: (data) => post('/auth/change-password', data), // { currentPassword?, newPassword } → { ok, accessToken, user } (no current one for Google-only accounts)
+    authProviders: () => request('/auth/providers', { auth: false }), // → { google }
 
     // ---- profile (backend ready)
     getProfile: () => request('/profile'), // → { profile, profileCompleted }
     saveProfile: (formData) => request('/profile', { method: 'POST', form: formData }), // multipart
     getResume: () => request('/profile/resume', { responseType: 'blob' }), // → Blob (PDF)
+    // "Sending Gmail": login check (SMTP verify + IMAP login, nothing sent), then the App Password is stored encrypted.
+    // No email = change the password of the connected one. The password is never sent back. → { profile }
+    connectGmail: ({ email, appPassword }) => post('/profile/gmail', { ...(email && { email }), appPassword }),
+    disconnectGmail: () => request('/profile/gmail', { method: 'DELETE' }), // → { profile } (Google: revoked at Google too)
+    // "Connect with Google": → { url } — then go there (the access token can't travel in a plain link)
+    googleConnectStart: ({ replies = true, returnTo = 'profile' } = {}) =>
+      request(`/profile/gmail/google/start?replies=${replies ? 1 : 0}&returnTo=${encodeURIComponent(returnTo)}`),
 
     // ---- jobs: companies list (backend ready)
     // row = { company?, email?, role, about? }; job = { id, company, email, role, about, status, order, … }
@@ -30,8 +41,7 @@ export function createRestApi({ request, refreshSession }) {
     createJobs: (rows) => post('/jobs/bulk', { rows }), // → { created, jobs, skipped }
     updateJob: (id, data) => request(`/jobs/${id}`, { method: 'PATCH', body: data }), // → { job }
     deleteJob: (id) => request(`/jobs/${id}`, { method: 'DELETE' }), // → { ok } (also its reply thread)
-    archiveJob: (id, archived = true) => request(`/jobs/${id}/archive`, { method: 'PATCH', body: { archived } }), // → { job }
-    bulkJobAction: (ids, action) => post('/jobs/bulk-action', { ids, action }), // archive | unarchive | delete → { done, skipped }
+    bulkJobAction: (ids, action) => post('/jobs/bulk-action', { ids, action }), // action 'delete' → { done, skipped }
     sendAgain: (id) => post(`/jobs/${id}/send-again`), // sent row → a confirmed copy with a new draft → { job }
     reorderJobs: (ids) => request('/jobs/reorder', { method: 'PATCH', body: { ids } }), // → { jobs }
 
@@ -76,16 +86,19 @@ export const {
   forgotPassword,
   resetPassword,
   changePassword,
+  authProviders,
   getProfile,
   saveProfile,
   getResume,
+  connectGmail,
+  disconnectGmail,
+  googleConnectStart,
   listJobs,
   jobStats,
   previewJobs,
   createJobs,
   updateJob,
   deleteJob,
-  archiveJob,
   bulkJobAction,
   sendAgain,
   reorderJobs,

@@ -28,6 +28,8 @@ const rw = await import(`${SRC}/services/replyWorker.js`);
 const groq = await import(`${SRC}/services/groq.js`);
 const dw = await import(`${SRC}/services/draftWorker.js`);
 const sw = await import(`${SRC}/services/sendWorker.js`);
+// these tests are about the queue, not about who may use SMTP_USER: every test user may (see google.test.mjs)
+(await import(`${SRC}/services/mailAccount.js`)).__setMailAccountDeps({ fallbackAllowed: async () => true });
 const ctl = await import(`${SRC}/controllers/replies.controller.js`);
 const { Job } = await import(`${SRC}/models/Job.js`);
 const { Profile } = await import(`${SRC}/models/Profile.js`);
@@ -540,8 +542,8 @@ try {
     check(live.to === 'hr@beta.example' && realTo === 'hr@beta.example' && live.subject === `Re: ${SUBJ}`, 'LIVE mode → to their address, "RE:" normalized to "Re: <subject>"', live.subject);
     const withReplyTo = ctl.buildReplyMessage({ mode: 'live', last: { ...lastB, replyTo: 'jobs-desk@beta.example' }, job: J2, profile: null, body: 'Hi' });
     check(withReplyTo.message.to === 'jobs-desk@beta.example', "their Reply-To header is respected");
-    const optIn = ctl.buildReplyMessage({ mode: 'test', last: lastB, job: J2, profile: { senderEmail: 'aarav.personal@example.com', replyToProfileEmail: true }, body: 'Hi' });
-    check(optIn.message.replyTo === 'aarav.personal@example.com', 'opt-in → my app reply carries Reply-To = senderEmail');
+    const own = ctl.buildReplyMessage({ mode: 'test', last: lastB, job: J2, profile: { replyToProfileEmail: true }, body: 'Hi', from: 'Riya.Own@gmail.com' });
+    check(own.message.from.address === 'riya.own@gmail.com' && !('replyTo' in own.message) && own.message.inReplyTo === lastB.messageId, 'app reply: From = the given account, never a Reply-To, threading kept');
     const plain = ctl.buildReplyMessage({ mode: 'test', last: { ...lastB, subject: 'Re: Re: Fwd: Interview' }, job: J2, profile: null, body: 'Hi' });
     check(plain.message.subject === 'Re: [TEST → hr@beta.example] Interview' && plain.message.to === env.SEND_TEST_TO, 'TEST mode adds the [TEST → …] tag when missing, collapses Re: Re: Fwd:');
 

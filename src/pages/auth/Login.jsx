@@ -6,6 +6,8 @@ import PasswordInput from '../../components/PasswordInput.jsx';
 import { Spinner } from '../../components/Feedback.jsx';
 import { isEmail } from '../../utils/validation.js';
 import { describeAuthError } from './authErrors.js';
+import GoogleButton from '../../components/GoogleButton.jsx';
+import { loginErrorText } from '../../utils/gmail.js';
 
 export default function Login() {
   const { login, bootError } = useAuth();
@@ -13,7 +15,7 @@ export default function Login() {
   const { search } = useLocation();
   const [form, setForm] = useState({ email: params.get('email') || '', password: '' });
   const [errors, setErrors] = useState({});
-  const [banner, setBanner] = useState(bootError || '');
+  const [banner, setBanner] = useState(bootError || loginErrorText(params.get('error')));
   const [submitting, setSubmitting] = useState(false);
 
   const set = (key) => (e) => {
@@ -54,6 +56,7 @@ export default function Login() {
     >
       <form className="auth__form" onSubmit={onSubmit} noValidate>
         <FormBanner>{banner}</FormBanner>
+        <GoogleButton />
         <AuthField id="login-email" label="Email" error={errors.email}>
           <input
             id="login-email"

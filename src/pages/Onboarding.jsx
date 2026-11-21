@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth.js';
 import { useToast } from '../components/Toast.jsx';
 import Icon from '../components/Icon.jsx';
 import { Spinner } from '../components/Feedback.jsx';
+import GmailConnect from '../components/GmailConnect.jsx';
 import {
   AboutFields,
   BasicFields,
@@ -15,16 +16,8 @@ import {
 } from '../components/ProfileFields.jsx';
 import { keys, readLocal, writeLocal } from '../utils/storage.js';
 import { profileErrors, resumeFileError } from '../utils/validation.js';
-
-const STEPS = [
-  { key: 'basic', title: 'Basic', desc: 'Who you are, and the links recruiters will see.' },
-  { key: 'about', title: 'About you', desc: 'AI uses this to write every draft — be specific.' },
-  {
-    key: 'sending',
-    title: 'Resume & sending',
-    desc: 'Your resume is attached to every email. Pick a Gmail-safe pace.',
-  },
-];
+import { ONBOARDING_STEPS as STEPS, stepAfterGoogle } from '../utils/onboarding.js';
+import { connectErrorText, methodLabel } from '../utils/gmail.js';
 
 const pick = (obj, ks) => Object.fromEntries(ks.filter((k) => k in obj).map((k) => [k, obj[k]]));
 
@@ -33,11 +26,13 @@ export default function Onboarding() {
   const toast = useToast();
   const navigate = useNavigate();
   const storageKey = keys.onboarding(user.id);
+  const [params, setParams] = useSearchParams();
+  const gmailConnected = Boolean(profile?.gmail?.connected);
 
   // Restore an unfinished wizard (per user). The resume file itself can't be stored.
   const [saved] = useState(() => readLocal(storageKey));
   const [form, setForm] = useState(() => ({ ...toProfileForm(profile, user), ...(saved?.form || {}) }));
-  const [step, setStep] = useState(() => Math.min(saved?.step ?? 0, STEPS.length - 1));
+  const [step, setStep] = useState(() => stepAfterGoogle(params) ?? Math.min(saved?.step ?? 0, STEPS.length - 1));
   const [resumeFile, setResumeFile] = useState(null);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -50,6 +45,22 @@ export default function Onboarding() {
     document.title = 'Set up your profile · AI Job Mailer';
   }, []);
 
+  // back from "Connect with Google" (?gmail=connected / ?gmail_error=<code>) — the page reloaded, the profile is fresh
+  useEffect(() => {
+    const ok = params.get('gmail') === 'connected';
+    const err = params.get('gmail_error');
+    if (!ok && !err) return;
+    if (ok) toast.success(`Connected with ${methodLabel(profile?.gmail?.method) || 'Google'} ✓ ${profile?.gmail?.email || ''}`);
+    else toast.error(connectErrorText(err));
+    setParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // a connected Gmail IS the sender address (the server keeps it so) → show it in "Basic"
+  useEffect(() => {
+    if (gmailConnected && profile?.senderEmail) setForm((f) => ({ ...f, senderEmail: profile.senderEmail }));
+  }, [gmailConnected, profile?.senderEmail]);
+
   const set = (key) => (e) => {
     const value = e?.target ? e.target.value : e;
     setForm((f) => ({ ...f, [key]: value }));
@@ -58,7 +69,7 @@ export default function Onboarding() {
 
   const hasResume = Boolean(resumeFile || profile?.resumeName);
   const stepErrors = (i) => {
-    const fields = STEP_FIELDS[STEPS[i].key];
+    const fields = STEP_FIELDS[STEPS[i].key] || []; // the Gmail step has no form fields (it can be skipped)
     return profileErrors(pick(form, fields), { requireResume: fields.includes('resume'), hasResume });
   };
 
@@ -131,6 +142,7 @@ export default function Onboarding() {
 
   const current = STEPS[step];
   const last = step === STEPS.length - 1;
+  const skipping = current.key === 'gmail' && !gmailConnected;
 
   return (
     <div className="onboarding">
@@ -151,7 +163,7 @@ export default function Onboarding() {
       <main className="onboarding__main">
         <div className="onboarding__intro">
           <h1>Hi {user.name.split(' ')[0]}, let's set you up</h1>
-          <p className="muted">3 quick steps — you only do this once.</p>
+          <p className="muted">{STEPS.length} quick steps — you only do this once.</p>
         </div>
 
         <ol className="wizard-steps" aria-label="Setup steps">
@@ -190,7 +202,8 @@ export default function Onboarding() {
             </div>
           </div>
 
-          {current.key === 'basic' && <BasicFields form={form} set={set} errors={errors} idPrefix="ob" />}
+          {current.key === 'gmail' && <GmailConnect returnTo="onboarding" headless />}
+          {current.key === 'basic' && <BasicFields form={form} set={set} errors={errors} idPrefix="ob" senderLocked={gmailConnected} />}
           {current.key === 'about' && (
             <AboutFields form={form} set={set} setForm={setForm} errors={errors} idPrefix="ob" />
           )}
@@ -232,9 +245,9 @@ export default function Onboarding() {
             )}
             <span className="spacer" />
             <span className="faint text-sm wizard-foot__saved">Progress is saved on this device</span>
-            <button type="submit" className="btn btn--primary" disabled={saving}>
+            <button type="submit" className={`btn ${skipping ? '' : 'btn--primary'}`} disabled={saving}>
               {saving && <Spinner />}
-              {last ? (saving ? 'Saving…' : 'Finish setup') : 'Next'}
+              {last ? (saving ? 'Saving…' : 'Finish setup') : skipping ? 'Skip for now' : 'Next'}
               {!last && <Icon name="chevronRight" size={15} />}
             </button>
           </div>

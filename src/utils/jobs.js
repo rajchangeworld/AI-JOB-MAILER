@@ -3,7 +3,7 @@ import { BUSY_STATUSES, DRAFT_AUTO_RETRIES, FIND_MAX_TRIES, STATUS, UNDELETABLE_
 /** queued / sending / sent rows can't be edited or moved (the backend answers 409) */
 export const isLocked = (job) => UNDELETABLE_STATUSES.includes(job.status);
 
-/** queued / sending rows can't be deleted or archived → the reason (tooltip), else '' */
+/** queued / sending rows can't be deleted → the reason (tooltip), else '' */
 export function busyReason(job) {
   if (!BUSY_STATUSES.includes(job.status)) return '';
   return job.status === 'queued' ? 'Queued to send — Cancel it first' : 'Being sent right now — wait until it is done';

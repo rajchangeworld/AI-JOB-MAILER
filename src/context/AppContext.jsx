@@ -139,7 +139,7 @@ export function AppProvider({ children }) {
   // Daily limit / gap changed on the Profile page → the queue numbers change too
   useEffect(() => {
     refreshQueue();
-  }, [profile?.dailyLimit, profile?.gapMinutes, profile?.resumeName, profile?.senderEmail, profile?.replyToProfileEmail, refreshQueue]);
+  }, [profile?.dailyLimit, profile?.gapMinutes, profile?.resumeName, profile?.senderEmail, profile?.gmail?.email, profile?.gmail?.status, refreshQueue]);
 
   // ---- polling: jobs fast while AI / a send is in progress, slower while rows only wait in the queue
   const fast = jobs.some((j) => ['finding', 'drafting', 'sending'].includes(j.status));

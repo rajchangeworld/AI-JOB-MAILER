@@ -21,9 +21,10 @@ export function normalizeAppPassword(input) {
  * - keys that aren't there are appended at the end (after making sure the file ends with a newline)
  * - every other line stays byte-for-byte the same, including its own line ending; a UTF-8 BOM is kept
  * - new lines use the file's line ending (CRLF if the file uses CRLF)
+ * `comment` = the line written above appended keys.
  * @returns {{ text: string, replaced: Record<string, number[]>, appended: string[] }}  (line numbers, never values)
  */
-export function upsertEnvKeys(text, updates) {
+export function upsertEnvKeys(text, updates, { comment = '# Gmail sending (npm run setup-mail)' } = {}) {
   let src = String(text ?? '');
   const bom = src.charCodeAt(0) === 0xfeff ? '﻿' : '';
   if (bom) src = src.slice(1);
@@ -50,7 +51,7 @@ export function upsertEnvKeys(text, updates) {
     if (result && !/[\r\n]$/.test(result)) result += eol; // finish the last line first
     const lines = result.split(/\r\n|\n|\r/); // ends with '' because the file now ends with a line break
     if (result && lines[lines.length - 2].trim() !== '') result += eol; // one blank line before our block
-    result += `# Gmail sending (npm run setup-mail)${eol}`;
+    if (comment) result += `${comment}${eol}`;
     for (const key of appended) result += `${key}=${updates[key]}${eol}`;
   }
   return { text: bom + result, replaced, appended };
@@ -62,13 +63,13 @@ const stamp = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '')
  * Backup (mode 600) → write the new .env atomically (temp file + rename, mode 600).
  * @returns {{ backupPath: string, lines: string[] }}  `lines` are safe to print (key names + line numbers only)
  */
-export function applyEnvUpdates({ envPath, updates, now = new Date() }) {
+export function applyEnvUpdates({ envPath, updates, now = new Date(), comment }) {
   const original = fs.readFileSync(envPath, 'utf8');
   const backupPath = `${envPath}.bak-${stamp(now)}`;
   fs.writeFileSync(backupPath, original, { mode: 0o600 });
   fs.chmodSync(backupPath, 0o600);
 
-  const { text, replaced, appended } = upsertEnvKeys(original, updates);
+  const { text, replaced, appended } = upsertEnvKeys(original, updates, comment === undefined ? {} : { comment });
   const tmp = `${envPath}.tmp-${process.pid}`;
   fs.writeFileSync(tmp, text, { mode: 0o600 });
   fs.renameSync(tmp, envPath);

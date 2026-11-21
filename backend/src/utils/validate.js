@@ -135,12 +135,6 @@ export function parseProfileBody(body = {}) {
       errors.dailyLimit = 'Daily limit must be a whole number between 1 and 500';
     } else updates.dailyLimit = n;
   }
-  if (has('replyToProfileEmail')) {
-    const v = String(body.replyToProfileEmail).trim().toLowerCase();
-    if (['true', '1', 'on'].includes(v)) updates.replyToProfileEmail = true;
-    else if (['false', '0', 'off', ''].includes(v)) updates.replyToProfileEmail = false;
-    else errors.replyToProfileEmail = 'Must be true or false';
-  }
   if (has('gapMinutes')) {
     const n = Number(body.gapMinutes);
     if (!Number.isInteger(n) || n < 1 || n > 30) errors.gapMinutes = 'Gap must be a whole number of minutes, 1–30';

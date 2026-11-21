@@ -3818,31 +3818,14 @@ button.msg__head:hover {
   margin-left: 6px;
 }
 
-/* Profile: where company replies land (senderEmail ≠ SMTP_USER) */
-.reply-routing {
-  margin-top: var(--s4);
-}
 .notice--info {
   background: var(--accent-soft);
   border-color: var(--accent-line);
   color: #c4d8ff;
 }
-.reply-routing__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  min-width: 0;
-}
-.reply-routing .check-row {
-  color: var(--text);
-}
-.reply-routing__note {
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
 
 /* ==========================================================================
-   Companies list: selection + bulk actions, archive, automatic retries, free-text role
+   Companies list: selection + bulk delete, automatic retries, free-text role
    ========================================================================== */
 .bulk-bar {
   display: flex;
@@ -3875,12 +3858,6 @@ button.msg__head:hover {
 .tip-wrap:focus-visible {
   outline: none;
   box-shadow: var(--focus);
-}
-.archive-note {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: calc(var(--s1, 4px) * -1) 0 var(--s3);
 }
 .retry-line {
   display: flex;
@@ -3917,6 +3894,165 @@ button.msg__head:hover {
     white-space: normal;
   }
   .bulk-bar .spacer {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   Profile → Sending Gmail (connect / change password / disconnect)
+   ========================================================================== */
+.sendgmail-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  padding: var(--s3) var(--s4);
+  margin-bottom: var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+}
+.sendgmail-status.is-ok > .icon {
+  color: var(--success);
+}
+.sendgmail-status.is-failed {
+  border-color: rgba(239, 91, 91, 0.45);
+}
+.sendgmail-status.is-failed > .icon {
+  color: var(--error);
+}
+.sendgmail-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.sendgmail-form__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.sendgmail-card .notice {
+  margin-bottom: var(--s3);
+}
+@media (max-width: 720px) {
+  .sendgmail-form__foot .spacer {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   Google: "Continue with Google", Sending Gmail options, connect banner
+   ========================================================================== */
+.google-auth {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.btn--google {
+  background: #fff;
+  border-color: #dadce0;
+  color: #1f1f1f;
+  font-weight: 600;
+  gap: 10px;
+}
+.btn--google:hover:not(:disabled) {
+  background: #f6f8fc;
+  border-color: #c4c7c5;
+}
+.google-auth__note {
+  text-align: center;
+  margin: 0;
+}
+.auth__or {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin: var(--s1) 0;
+  color: var(--faint);
+  font-size: var(--fs-sm);
+}
+.auth__or::before,
+.auth__or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.sendgmail-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+  align-items: start;
+}
+.sendgmail-option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  min-width: 0;
+}
+.sendgmail-option.is-recommended {
+  border-color: var(--accent-line);
+}
+.sendgmail-option__head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.sendgmail-option__head h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+}
+.sendgmail-option .form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sendgmail-steps {
+  margin: 0;
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.btn--google-connect {
+  align-self: flex-start;
+  gap: 8px;
+}
+.sendgmail-status > svg {
+  flex: none;
+}
+.connect-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  padding: var(--s3) var(--s4);
+  margin-bottom: var(--s4);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+}
+.connect-banner__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--accent);
+  flex: none;
+}
+@media (max-width: 900px) {
+  .sendgmail-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 720px) {
+  .connect-banner .spacer {
     display: none;
   }
 }

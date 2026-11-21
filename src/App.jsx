@@ -14,6 +14,7 @@ import Login from './pages/auth/Login.jsx';
 import Signup from './pages/auth/Signup.jsx';
 import ForgotPassword from './pages/auth/ForgotPassword.jsx';
 import ResetPassword from './pages/auth/ResetPassword.jsx';
+import GoogleDone from './pages/auth/GoogleDone.jsx';
 import Onboarding from './pages/Onboarding.jsx';
 import Companies from './pages/Companies.jsx';
 import Replies from './pages/Replies.jsx';
@@ -98,6 +99,8 @@ export default function App() {
           <AuthProvider>
             <Routes>
               <Route path="/" element={<RootRedirect />} />
+              {/* Google sign-in lands here; the session is in the cookie (never in the URL) */}
+              <Route path="/auth/google/done" element={<GoogleDone />} />
 
               <Route element={<PublicRoute />}>
                 <Route path="/login" element={<Login />} />

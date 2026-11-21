@@ -1,14 +1,13 @@
+// SMTP transports. The SMTP_USER one (backend/.env) sends password-reset emails, and application emails of users
+// who haven't connected their own Gmail in Profile. Per-user Gmail transports: services/mailAccount.js.
 import nodemailer from 'nodemailer';
 import { env } from '../config/env.js';
+import { maskEmail } from './mask.js';
+
+export { maskEmail };
 
 let transporter = null;
 let override = null; // tests: a fake transport
-
-/** "aarav.mehta@gmail.com" → "a***@gmail.com" (for logs and the UI) */
-export const maskEmail = (email) => {
-  const [local, domain] = String(email || '').split('@');
-  return local && domain ? `${local[0]}***@${domain}` : '';
-};
 
 /**
  * SMTP_FAKE=1 (tests only): a local transport that sends nothing. Addresses whose subject says
@@ -29,21 +28,24 @@ const fakeTransport = {
   verify: () => Promise.resolve(true),
 };
 
+/** A nodemailer transport for one login (SMTP_FAKE=1 → the local fake that sends nothing) */
+export function createSmtpTransport({ host, port, user, pass }) {
+  return env.SMTP_FAKE
+    ? nodemailer.createTransport(fakeTransport)
+    : nodemailer.createTransport({
+        host,
+        port,
+        secure: port === 465, // 465 = TLS from the start, 587 = STARTTLS
+        auth: { user, pass },
+        connectionTimeout: 20_000,
+        greetingTimeout: 15_000,
+        socketTimeout: 60_000,
+      });
+}
+
 function getTransporter() {
   if (override) return override;
-  if (!transporter) {
-    transporter = env.SMTP_FAKE
-      ? nodemailer.createTransport(fakeTransport)
-      : nodemailer.createTransport({
-          host: env.SMTP.host,
-          port: env.SMTP.port,
-          secure: env.SMTP.port === 465, // 465 = TLS from the start, 587 = STARTTLS
-          auth: { user: env.SMTP.user, pass: env.SMTP.pass },
-          connectionTimeout: 20_000,
-          greetingTimeout: 15_000,
-          socketTimeout: 60_000,
-        });
-  }
+  if (!transporter) transporter = createSmtpTransport({ host: env.SMTP.host, port: env.SMTP.port, user: env.SMTP.user, pass: env.SMTP.pass });
   return transporter;
 }
 

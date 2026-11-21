@@ -34,27 +34,21 @@ export function bodyToHtml(text) {
   return `<div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.55; color: #222222;">${html}</div>`;
 }
 
-/** Gmail only sends as the logged-in account: is the profile's senderEmail a different address? */
-export const senderMismatch = (profile) => {
-  const sender = String(profile?.senderEmail || '').trim().toLowerCase();
-  return Boolean(sender && env.SMTP.user && sender !== env.SMTP.user.toLowerCase());
-};
+/** "<uuid@domain>" — the domain of the account that sends it */
+export const newMessageId = (fromAddress) => `<${crypto.randomUUID()}@${String(fromAddress || '').split('@')[1] || 'localhost'}>`;
 
 /**
- * Reply-To for my emails, or null. Default: NONE — replies must come back to SMTP_USER, the only inbox the Replies
- * feature reads. Only when the user opts in (Profile → "Use my Profile email as Reply-To") and senderEmail differs.
+ * → nodemailer message: from, to, subject, text, html, attachments, messageId.
+ * `from` = the address of the account that sends it (the user's connected Gmail, or SMTP_USER) — Gmail only sends
+ * as the logged-in account, so From must be that address. No Reply-To: replies come back to the same inbox, which
+ * is the one the Replies feature reads.
  */
-export const replyToFor = (profile) =>
-  profile?.replyToProfileEmail && senderMismatch(profile) ? profile.senderEmail.trim().toLowerCase() : null;
-
-/** → nodemailer message: from, to, replyTo?, subject, text, html, attachments, messageId */
-export function buildMessage({ job, profile, mode = env.SEND_MODE }) {
+export function buildMessage({ job, profile, mode = env.SEND_MODE, from = env.SMTP.user }) {
   const test = mode === 'test';
-  const fromAddress = env.SMTP.user;
+  const fromAddress = String(from || '').toLowerCase();
   return {
     from: { name: profile.fullName || fromAddress, address: fromAddress },
     to: test ? env.SEND_TEST_TO : job.email,
-    ...(replyToFor(profile) && { replyTo: replyToFor(profile) }),
     subject: test ? `[TEST → ${job.email}] ${job.subject}` : job.subject,
     text: job.body,
     html: bodyToHtml(job.body),
@@ -62,6 +56,6 @@ export function buildMessage({ job, profile, mode = env.SEND_MODE }) {
       { filename: profile.resume?.originalName || 'resume.pdf', path: resumeFile(profile), contentType: 'application/pdf' },
     ],
     // generated here and stored, so replies can be matched later (In-Reply-To / References)
-    messageId: `<${crypto.randomUUID()}@${fromAddress.split('@')[1] || 'localhost'}>`,
+    messageId: newMessageId(fromAddress),
   };
 }

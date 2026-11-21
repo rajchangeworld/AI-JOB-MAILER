@@ -1,4 +1,4 @@
-// Companies page: free-text roles, archive / delete, "Send again", Regenerate, automatic retries (drafts + finder).
+// Companies page: free-text roles, delete, "Send again", Regenerate, automatic retries (drafts + finder).
 // Fake Groq / Tavily / SMTP / DNS — no real calls and nothing leaves this machine. Throwaway local DB, dropped
 // before AND after.   node test/companies.test.mjs        (TEST_MONGO_URI overrides the DB)
 import fs from 'node:fs';
@@ -36,6 +36,8 @@ const dw = await import(`${SRC}/services/draftWorker.js`);
 const draft = await import(`${SRC}/services/draft.js`);
 const rw = await import(`${SRC}/services/retryWorker.js`);
 const sw = await import(`${SRC}/services/sendWorker.js`);
+// these tests are about the queue, not about who may use SMTP_USER: every test user may (see google.test.mjs)
+(await import(`${SRC}/services/mailAccount.js`)).__setMailAccountDeps({ fallbackAllowed: async () => true });
 const ctl = await import(`${SRC}/controllers/jobs.controller.js`);
 const roles = await import(`${SRC}/utils/role.js`);
 const { migrateJobs } = await import(`${SRC}/models/migrate.js`);
@@ -270,8 +272,8 @@ console.log('\n── role = free text');
   await Job.deleteMany({ user: u });
 }
 
-// ================================================================ 2. archive + delete
-console.log('\n── archive + delete');
+// ================================================================ 2. delete (archive was removed)
+console.log('\n── delete');
 {
   sw.__resetSendWorker({ smtpOk: true });
   const u = await mkUser();
@@ -279,23 +281,12 @@ console.log('\n── archive + delete');
   const queued = await mkJob(u, 'Queueco', { status: 'queued', queuedAt: new Date(clock) });
   const sending = await mkJob(u, 'Sendingco', { status: 'sending' });
   const sentRow = await mkJob(u, 'Sentco', { status: 'sent', sentMode: 'test', sentAt: new Date(clock - 10 * MIN) });
-  const statsBefore = (await call(ctl.getStats, u)).body;
 
-  const a = await call(ctl.archiveJob, u, { id: drafted._id, body: { archived: true } });
-  check(a.status === 200 && a.body.job.archived === true && a.body.job.archivedAt, 'archive a drafted row → archived (date kept)');
-  const list = (await call(ctl.listJobs, u)).body.jobs;
-  check(list.length === 4 && list.find((j) => j.id === String(drafted._id)).archived, 'the API still lists archived rows (flagged) — only the app hides them');
-  const statsAfter = (await call(ctl.getStats, u)).body;
-  check(JSON.stringify(statsAfter) === JSON.stringify(statsBefore), 'counts (stats) are the same as before archiving');
-  const un = await call(ctl.archiveJob, u, { id: drafted._id, body: { archived: false } });
-  check(un.body.job.archived === false && un.body.job.archivedAt === null, 'unarchive → back in the list');
-
-  const qa = await call(ctl.archiveJob, u, { id: queued._id, body: { archived: true } });
+  check(!('archived' in drafted.toPublic()) && !('archivedAt' in drafted.toPublic()), 'archive is gone: rows have no archived / archivedAt');
+  check(typeof ctl.archiveJob === 'undefined', 'archive is gone: no archive endpoint');
   const qd = await call(ctl.deleteJob, u, { id: queued._id });
-  const sa = await call(ctl.archiveJob, u, { id: sending._id, body: { archived: true } });
-  check(qa.status === 409 && qa.body.message.includes('Cancel it first') && qd.status === 409 && qd.body.message.includes('Cancel it first'), 'queued row: archive / delete → 409 "Cancel it first"');
-  check(sa.status === 409 && sa.body.message.includes('being sent right now'), 'sending row: archive → 409');
-  check((await call(ctl.archiveJob, u, { id: sentRow._id, body: { archived: true } })).body.job.archived, 'a sent row can be archived');
+  const sd = await call(ctl.deleteJob, u, { id: sending._id });
+  check(qd.status === 409 && qd.body.message.includes('Cancel it first') && sd.status === 409 && sd.body.message.includes('being sent right now'), 'queued / sending row: delete → 409');
 
   // delete a sent row: its reply thread + messages go too; the send still counts toward today's limit
   const t = await Thread.create({ user: u, job: sentRow._id, company: 'Sentco' });
@@ -310,37 +301,19 @@ console.log('\n── archive + delete');
   check((await Thread.exists({ _id: otherT._id })) && (await Message.countDocuments({ thread: otherT._id })) === 1, "… another company's thread is untouched");
   check(before24h === 1 && (await sw.getQueueStatus(u)).sentLast24h === 1, 'the deleted send still counts in the 24h daily limit (SendLog)');
 
-  // bulk: archive skips queued / sending rows with a reason
-  const bulk = await call(ctl.bulkAction, u, { body: { action: 'archive', ids: [String(drafted._id), String(queued._id), String(sending._id)] } });
-  check(bulk.body.done.join() === String(drafted._id) && bulk.body.skipped.length === 2 && bulk.body.skipped.every((s) => /Cancel it first|being sent/.test(s.reason)), 'bulk archive: queued / sending skipped with the reason');
-  const bulkUn = await call(ctl.bulkAction, u, { body: { action: 'unarchive', ids: [String(drafted._id)] } });
-  check(bulkUn.body.done.length === 1 && !(await get(drafted._id)).archived, 'bulk unarchive');
-  const bad = await call(ctl.bulkAction, u, { body: { action: 'explode', ids: [String(drafted._id)] } });
-  check(bad.status === 400, 'bulk: unknown action → 400');
-  const bulkDel = await call(ctl.bulkAction, u, { body: { action: 'delete', ids: [String(drafted._id), String(queued._id)] } });
-  check(bulkDel.body.done.join() === String(drafted._id) && !(await get(drafted._id)) && (await get(queued._id)).status === 'queued', 'bulk delete: deletes the drafted row, keeps the queued one');
+  // bulk: only 'delete'; queued / sending rows are skipped with the reason
+  for (const action of ['archive', 'unarchive', 'explode']) {
+    const bad = await call(ctl.bulkAction, u, { body: { action, ids: [String(drafted._id)] } });
+    check(bad.status === 400 && (await get(drafted._id)), `bulk "${action}" → 400 (only delete is left)`);
+  }
+  const bulkDel = await call(ctl.bulkAction, u, { body: { action: 'delete', ids: [String(drafted._id), String(queued._id), String(sending._id)] } });
+  check(
+    bulkDel.body.done.join() === String(drafted._id) && !(await get(drafted._id)) && (await get(queued._id)).status === 'queued' && bulkDel.body.skipped.length === 2 && bulkDel.body.skipped.every((x) => /Cancel it first|being sent/.test(x.reason)),
+    'bulk delete: deletes the drafted row, skips queued / sending with the reason',
+  );
   check(!(await Thread.exists({ _id: otherT._id })), 'bulk delete removes threads too');
-  await Job.deleteMany({ user: u });
-}
-{
-  // archived rows: sending + duplicate checks behave as before
-  sw.__resetSendWorker({ smtpOk: true });
-  sent.length = 0;
-  const u = await mkUser();
-  const arch = await mkJob(u, 'Archdraft', { archived: true, archivedAt: new Date() });
   const pv = await sw.previewSend(u);
-  check(pv.willQueue === 1 && pv.archived === 1 && pv.warnings.some((w) => w.includes('1 archived draft is included')), 'Send all drafts: an archived draft is still included — the dialog says so');
-  await sw.startSending(u);
-  await sw.tick();
-  check(sent.length === 1 && (await get(arch._id)).status === 'sent', 'archived draft is sent like any other row');
-  await Job.updateOne({ _id: arch._id }, { $set: { sentMode: 'live' } });
-  const again = await call(ctl.previewJobs, u, { body: { rows: [{ company: 'Archdraft', role: 'Backend Developer' }] } });
-  check(again.body.rows[0].result === 'already_added', 'an archived company still counts as "already in the list"');
-  const dupRow = await mkJob(u, 'Archdraft Labs', { email: 'jobs@archdraft.com' });
-  clock += 4 * MIN;
-  await sw.startSending(u);
-  await sw.tick();
-  check((await get(dupRow._id)).status === 'skipped' && sent.length === 1, 'an archived LIVE-sent company still blocks a second email (one email per company)');
+  check(!('archived' in pv) && !pv.warnings.some((w) => /archived/i.test(w)), 'send dialog: no archived count / warning');
   await Job.deleteMany({ user: u });
 }
 
@@ -628,17 +601,22 @@ console.log('\n── migration');
   const at = new Date('2026-11-01T00:00:00Z');
   await Job.collection.insertMany([
     { user: u, company: 'Oldco', companyKey: 'oldco', email: 'hr@oldco.com', role: 'mern', status: 'sent', order: 1, createdAt: at, updatedAt: at },
-    { user: u, company: 'Old Two', companyKey: 'oldtwo', email: '', role: 'frontend', status: 'pending', order: 2, createdAt: at, updatedAt: at },
+    { user: u, company: 'Old Two', companyKey: 'oldtwo', email: '', role: 'frontend', status: 'pending', order: 2, createdAt: at, updatedAt: at, archived: true, archivedAt: at },
+    { user: u, company: 'Old Three', companyKey: 'oldthree', email: '', role: 'frontend', status: 'pending', order: 5, createdAt: at, updatedAt: at, archived: false },
   ]);
   const m = await migrateJobs();
   const names = (await Job.collection.indexes()).map((i) => i.name);
-  check(m.droppedOldIndex && m.flagged === 2 && names.includes('one_row_per_company') && !names.includes('user_1_companyKey_1'), 'old unique index dropped, new partial one created, old rows flagged');
-  check((await Job.findOne({ companyKey: 'oldco' }).lean()).updatedAt.getTime() === at.getTime(), 'migration does not touch updatedAt');
+  check(m.droppedOldIndex && m.flagged === 3 && names.includes('one_row_per_company') && !names.includes('user_1_companyKey_1'), 'old unique index dropped, new partial one created, old rows flagged');
+  const raw = await Job.collection.find({ user: u }).toArray();
+  check(m.unarchived === 1 && raw.every((r) => !('archived' in r) && !('archivedAt' in r)), 'archive removed: archived / archivedAt unset on every row (1 was hidden → back in the list)');
+  check(raw.every((r) => r.updatedAt.getTime() === at.getTime()), 'migration does not touch updatedAt');
   const cp = await Job.create({ user: u, company: 'Oldco', companyKey: 'oldco', email: 'hr@oldco.com', role: 'mern', order: 3, allowDuplicate: true, copyOf: new mongoose.Types.ObjectId(), dupConfirmedAt: new Date() }).catch((x) => x);
   const dup = await Job.create({ user: u, company: 'Oldco', companyKey: 'oldco', email: 'x@oldco.com', role: 'mern', order: 4 }).catch((x) => x);
   check(cp?.allowDuplicate === true && dup?.code === 11000, 'after it: a confirmed copy can be saved, a plain duplicate still cannot');
+  const before = JSON.stringify(await Job.collection.find({ user: u }).sort({ order: 1 }).toArray());
   const m2 = await migrateJobs();
-  check(!m2.droppedOldIndex && m2.flagged === 0, 'running it again changes nothing');
+  const after = JSON.stringify(await Job.collection.find({ user: u }).sort({ order: 1 }).toArray());
+  check(!m2.droppedOldIndex && m2.flagged === 0 && m2.unarchived === 0 && before === after, 'running it again changes nothing');
 }
 
 dw.__resetDraftWorker();

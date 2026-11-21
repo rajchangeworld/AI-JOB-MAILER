@@ -47,8 +47,8 @@ export async function login(req, res) {
   });
 
   const user = await User.findOne({ email }).select('+passwordHash');
-  // Same work and the same answer whether or not the email exists
-  const ok = user ? await user.checkPassword(password) : (await bcrypt.compare(password, DUMMY_HASH), false);
+  // Same work and the same answer whether or not the email exists (or has no password: a Google-only account)
+  const ok = user?.passwordHash ? await user.checkPassword(password) : (await bcrypt.compare(password, DUMMY_HASH), false);
   if (!ok) throw new ApiError(401, LOGIN_FAILED);
 
   user.lastLoginAt = new Date();
@@ -131,17 +131,21 @@ export async function resetPassword(req, res) {
   res.json(await startSession(res, req, user));
 }
 
-/** POST /api/auth/change-password 🔒 { currentPassword, newPassword } → { ok, accessToken } */
+/**
+ * POST /api/auth/change-password 🔒 { currentPassword, newPassword } → { ok, accessToken, user }
+ * A Google-only account (no password yet) sets its first password here: no current password is asked.
+ */
 export async function changePassword(req, res) {
   const { currentPassword, newPassword } = req.body || {};
   const user = await User.findById(req.user._id).select('+passwordHash');
+  const settingFirst = !user.passwordHash;
 
-  if (!(await user.checkPassword(currentPassword))) {
+  if (!settingFirst && !(await user.checkPassword(currentPassword))) {
     throw ApiError.fields({ currentPassword: 'Current password is wrong' }, 'Current password is wrong');
   }
   const pwErr = passwordError(newPassword);
   throwIfErrors({
-    newPassword: pwErr || (newPassword === currentPassword ? 'Use a different password from the current one' : ''),
+    newPassword: pwErr || (!settingFirst && newPassword === currentPassword ? 'Use a different password from the current one' : ''),
   });
 
   await user.setPassword(newPassword);
@@ -150,5 +154,10 @@ export async function changePassword(req, res) {
   // Every other device is logged out; this browser gets a fresh session
   await revokeAllSessions(user._id);
   setRefreshCookie(res, await createSession(user._id, req));
-  res.json({ ok: true, accessToken: signAccessToken(user._id) });
+  res.json({ ok: true, accessToken: signAccessToken(user._id), user: user.toPublic() });
+}
+
+/** GET /api/auth/providers → { google } — is "Continue with Google" set up on this server? */
+export function providers(_req, res) {
+  res.json({ google: env.GOOGLE_ENABLED });
 }

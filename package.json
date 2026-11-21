@@ -8,7 +8,7 @@
     "backend": "npm --prefix backend run dev",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/reply-routing.test.mjs && node test/companies.test.mjs"
+    "test": "node test/sender.test.mjs && node test/companies.test.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",

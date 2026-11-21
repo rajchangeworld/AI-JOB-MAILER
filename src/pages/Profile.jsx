@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/index.js';
 import { useAuth } from '../auth/useAuth.js';
-import { useApp } from '../context/AppContext.jsx';
 import { useToast } from '../components/Toast.jsx';
 import { Spinner } from '../components/Feedback.jsx';
+import GmailConnect from '../components/GmailConnect.jsx';
 import {
   AboutFields,
   BasicFields,
-  ReplyRoutingField,
   ResumeField,
   SendingFields,
   buildProfileFormData,
@@ -16,13 +16,26 @@ import {
 } from '../components/ProfileFields.jsx';
 import { profileErrors, resumeFileError } from '../utils/validation.js';
 import { timeAgo } from '../utils/timeAgo.js';
+import { connectErrorText, methodLabel } from '../utils/gmail.js';
 
 const pick = (obj, ks) => Object.fromEntries(ks.map((k) => [k, obj[k]]));
 
 export default function Profile() {
   const { user, profile, saveProfile } = useAuth();
-  const { queue } = useApp(); // masked SMTP_USER + whether the saved senderEmail differs
   const toast = useToast();
+  const senderLocked = Boolean(profile?.gmail?.connected);
+  const [params, setParams] = useSearchParams();
+
+  // back from "Connect with Google": ?gmail=connected / ?gmail_error=<code> (the page reloaded, so the profile is fresh)
+  useEffect(() => {
+    const ok = params.get('gmail') === 'connected';
+    const err = params.get('gmail_error');
+    if (!ok && !err) return;
+    if (ok) toast.success(`Connected with ${methodLabel(profile?.gmail?.method) || 'Google'} ✓ ${profile?.gmail?.email || ''} — emails now go from this Gmail`);
+    else toast.error(connectErrorText(err));
+    setParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Only the saved profile defines "unchanged" — not `user`, which updates on every token refresh
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -99,94 +112,97 @@ export default function Profile() {
   };
 
   return (
-    <form className="stack" onSubmit={onSubmit} noValidate>
-      <section className="card">
-        <div className="card__head">
-          <div>
-            <h2 className="card__title">Basic</h2>
-            <p className="card__desc">Your name and sender address appear on every email.</p>
+    <div className="stack">
+      {/* its own form (Connect / Change password / Disconnect) — not part of "Save changes" */}
+      <GmailConnect />
+      <form className="stack" onSubmit={onSubmit} noValidate>
+        <section className="card">
+          <div className="card__head">
+            <div>
+              <h2 className="card__title">Basic</h2>
+              <p className="card__desc">Your name and sender address appear on every email.</p>
+            </div>
           </div>
-        </div>
-        <BasicFields form={form} set={set} errors={errors} />
-        <ReplyRoutingField form={form} set={set} queue={queue} savedSender={initial.senderEmail.trim().toLowerCase()} />
-      </section>
+          <BasicFields form={form} set={set} errors={errors} senderLocked={senderLocked} />
+        </section>
 
-      <section className="card">
-        <div className="card__head">
-          <div>
-            <h2 className="card__title">About you</h2>
-            <p className="card__desc">The more specific you are, the less you'll edit each draft.</p>
+        <section className="card">
+          <div className="card__head">
+            <div>
+              <h2 className="card__title">About you</h2>
+              <p className="card__desc">The more specific you are, the less you'll edit each draft.</p>
+            </div>
           </div>
-        </div>
-        <AboutFields form={form} set={set} setForm={setForm} errors={errors} />
-      </section>
+          <AboutFields form={form} set={set} setForm={setForm} errors={errors} />
+        </section>
 
-      <section className="card">
-        <div className="card__head">
-          <div>
-            <h2 className="card__title">Resume</h2>
-            <p className="card__desc">Attached to every email. PDF only, max 5 MB.</p>
+        <section className="card">
+          <div className="card__head">
+            <div>
+              <h2 className="card__title">Resume</h2>
+              <p className="card__desc">Attached to every email. PDF only, max 5 MB.</p>
+            </div>
           </div>
-        </div>
-        <ResumeField
-          current={
-            profile?.resumeName
-              ? { name: profile.resumeName, size: profile.resumeSize, uploadedAt: profile.resumeUploadedAt }
-              : null
-          }
-          file={resumeFile}
-          onFile={onPickResume}
-          onClearFile={() => setResumeFile(null)}
-          onView={viewResume}
-          viewing={viewing}
-          error={errors.resume}
-        />
-      </section>
+          <ResumeField
+            current={
+              profile?.resumeName
+                ? { name: profile.resumeName, size: profile.resumeSize, uploadedAt: profile.resumeUploadedAt }
+                : null
+            }
+            file={resumeFile}
+            onFile={onPickResume}
+            onClearFile={() => setResumeFile(null)}
+            onView={viewResume}
+            viewing={viewing}
+            error={errors.resume}
+          />
+        </section>
 
-      <section className="card">
-        <div className="card__head">
-          <div>
-            <h2 className="card__title">Sending</h2>
-            <p className="card__desc">
-              One email at a time, only after you approve it. Changes apply to the queue right away.
-            </p>
+        <section className="card">
+          <div className="card__head">
+            <div>
+              <h2 className="card__title">Sending</h2>
+              <p className="card__desc">
+                One email at a time, only after you approve it. Changes apply to the queue right away.
+              </p>
+            </div>
           </div>
-        </div>
-        <SendingFields form={form} set={set} errors={errors} />
-      </section>
+          <SendingFields form={form} set={set} errors={errors} />
+        </section>
 
-      <div className="save-bar">
-        {dirty ? (
-          <span className="unsaved">
-            <span className="dot" style={{ background: 'var(--warning)' }} />
-            {changed.length + (resumeFile ? 1 : 0)} unsaved{' '}
-            {changed.length + (resumeFile ? 1 : 0) === 1 ? 'change' : 'changes'}
-          </span>
-        ) : (
-          <span className="muted text-sm">
-            All changes saved
-            {profile?.resumeUploadedAt ? ` · resume uploaded ${timeAgo(profile.resumeUploadedAt)}` : ''}
-          </span>
-        )}
-        <span className="spacer" />
-        {dirty && (
-          <button
-            type="button"
-            className="btn btn--ghost"
-            onClick={() => {
-              setForm(initial);
-              setResumeFile(null);
-              setErrors({});
-            }}
-            disabled={saving}
-          >
-            Discard
+        <div className="save-bar">
+          {dirty ? (
+            <span className="unsaved">
+              <span className="dot" style={{ background: 'var(--warning)' }} />
+              {changed.length + (resumeFile ? 1 : 0)} unsaved{' '}
+              {changed.length + (resumeFile ? 1 : 0) === 1 ? 'change' : 'changes'}
+            </span>
+          ) : (
+            <span className="muted text-sm">
+              All changes saved
+              {profile?.resumeUploadedAt ? ` · resume uploaded ${timeAgo(profile.resumeUploadedAt)}` : ''}
+            </span>
+          )}
+          <span className="spacer" />
+          {dirty && (
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => {
+                setForm(initial);
+                setResumeFile(null);
+                setErrors({});
+              }}
+              disabled={saving}
+            >
+              Discard
+            </button>
+          )}
+          <button type="submit" className="btn btn--primary" disabled={!dirty || saving}>
+            {saving && <Spinner />} {saving ? 'Saving…' : 'Save changes'}
           </button>
-        )}
-        <button type="submit" className="btn btn--primary" disabled={!dirty || saving}>
-          {saving && <Spinner />} {saving ? 'Saving…' : 'Save changes'}
-        </button>
-      </div>
-    </form>
+        </div>
+      </form>
+    </div>
   );
 }

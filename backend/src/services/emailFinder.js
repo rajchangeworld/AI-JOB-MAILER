@@ -230,26 +230,51 @@ confidence: high = careers/jobs/hr on the official domain's careers
 page; medium = hiring address on the official domain elsewhere;
 low = only a general contact/info address.`;
 
-// ---------------------------------------------------------------- pipeline
+// ---------------------------------------------------------------- searches (a retry never repeats one)
 
-/** Tavily calls that refuse to go over this company's credit cap */
-function creditBudget(max, trace) {
+// Each step has a few wordings. A retry takes the first one this row hasn't run yet, so every search is new.
+// The first wording of each step is what the very first search of a company uses.
+export const QUERY_VARIANTS = {
+  website: (c, about) => [`${c} official website${about ? ` ${about}` : ''}`, `${c} company website`, `${c} careers`, `${c} jobs`],
+  name: (c) => [c, `${c} about us`, `${c} homepage`],
+  domainEmail: (c) => [`${c} careers email`, `${c} hr email`, `${c} jobs contact`, `${c} recruitment email`, `${c} talent acquisition email`],
+  broad: (c, d) => [`${c} hr email jobs ${d}`, `${c} hiring email ${d}`, `${c} careers contact ${d}`, `${c} recruiter email ${d}`],
+};
+/** What `findQueries` stores for one search / extract / the free DNS guess */
+export const searchKey = (query, domain = '') => `search:${query.toLowerCase().replace(/\s+/g, ' ').trim()}${domain ? ` @${domain}` : ''}`;
+const extractKey = (url) => `extract:${url}`;
+const GUESS_KEY = 'guess:dns';
+
+/** Tavily calls that refuse to go over this company's credit cap, and never run a search this row already ran */
+function creditBudget(max, trace, used) {
+  const remember = (key) => {
+    used.add(key);
+    trace.queries.push(key);
+  };
   return {
     canAfford: (n) => trace.credits + n <= max,
-    async search(opts) {
-      if (trace.credits + costOf.search() > max) return null;
-      const r = await tavilySearch(opts);
+    /** first wording of `variants` not run yet → the search, or null (all run / over the cap) */
+    async searchNew(variants, opts = {}) {
+      const domain = opts.includeDomains?.[0] || '';
+      const query = variants.find((q) => !used.has(searchKey(q, domain)));
+      if (!query || trace.credits + costOf.search() > max) return null;
+      const r = await tavilySearch({ ...opts, query });
+      remember(searchKey(query, domain));
       trace.credits += r.credits;
       trace.tavilyCalls++;
       return r;
     },
-    async extract(urls) {
+    async extract(allUrls) {
+      const urls = allUrls.filter((u) => !used.has(extractKey(u)));
       if (!urls.length || trace.credits + costOf.extract(urls.length) > max) return null;
       const r = await tavilyExtract({ urls });
+      urls.forEach((u) => remember(extractKey(u)));
       trace.credits += r.credits;
       trace.tavilyCalls++;
       return r;
     },
+    usedGuess: () => used.has(GUESS_KEY),
+    markGuess: () => remember(GUESS_KEY),
   };
 }
 
@@ -285,7 +310,12 @@ async function within(promise, ms) {
  * names (6+ letters, so "Cred" can't land on someone else's cred.com), and only when the homepage
  * <title> contains the company name.
  */
-async function guessDomain(key, trace) {
+async function guessDomain(key, trace, budget) {
+  if (budget.usedGuess()) {
+    trace.domainSteps.push('DNS guess: already tried by an earlier search');
+    return null;
+  }
+  budget.markGuess();
   if (!/^[a-z0-9]+$/.test(key) || key.replace(/[^a-z]/g, '').length < 6) {
     trace.domainSteps.push('DNS guess skipped (name has fewer than 6 letters)');
     return null;
@@ -326,7 +356,7 @@ async function findDomain(job, budget, trace) {
   const about = (job.about || '').replace(/\s+/g, ' ').trim().slice(0, 60);
   const key = normalizeCompany(job.company);
 
-  const seen = domainsOf(await budget.search({ query: `${job.company} official website${about ? ` ${about}` : ''}`, maxResults: 8 }), trace);
+  const seen = domainsOf(await budget.searchNew(QUERY_VARIANTS.website(job.company, about), { maxResults: 8 }), trace);
   const exact = byName(seen, key);
   if (exact) {
     trace.domainHow = 'name match';
@@ -334,7 +364,7 @@ async function findDomain(job, budget, trace) {
   }
   trace.domainSteps.push('search: no result on a domain named after the company');
 
-  const guessed = await guessDomain(key, trace);
+  const guessed = await guessDomain(key, trace, budget);
   if (guessed) return guessed;
 
   if (seen.size) {
@@ -361,7 +391,7 @@ async function findDomain(job, budget, trace) {
     }
   }
 
-  const seen2 = domainsOf(await budget.search({ query: job.company, maxResults: 8 }), trace);
+  const seen2 = domainsOf(await budget.searchNew(QUERY_VARIANTS.name(job.company), { maxResults: 8 }), trace);
   const exact2 = byName(seen2, key);
   if (exact2) {
     trace.domainHow = 'second search (company name only): name match';
@@ -383,7 +413,7 @@ async function collectEmails(job, domain, budget, trace) {
   const seenUrls = [...trace.pages];
 
   // 1. same-domain search, full page text included (no extra credits)
-  const r1 = await budget.search({ query: `${job.company} careers email`, includeDomains: [domain], maxResults: 5, rawContent: true });
+  const r1 = await budget.searchNew(QUERY_VARIANTS.domainEmail(job.company), { includeDomains: [domain], maxResults: 5, rawContent: true });
   for (const r of r1?.results || []) {
     seenUrls.push(r.url);
     scan(`${r.content}\n${r.rawContent}`, r.url);
@@ -401,22 +431,36 @@ async function collectEmails(job, domain, budget, trace) {
   if (rankCandidates(found, domain).some((c) => c.class <= 3)) return found; // something usable already
 
   // 3. only if nothing usable yet: one broader search (any site) — emails still have to be on the official domain
-  const r2 = await budget.search({ query: `${job.company} hr email jobs ${domain}`, maxResults: 5, rawContent: true });
+  const r2 = await budget.searchNew(QUERY_VARIANTS.broad(job.company, domain), { maxResults: 5, rawContent: true });
   for (const r of r2?.results || []) scan(`${r.content}\n${r.rawContent}`, r.url);
   return found;
 }
 
 /**
- * findEmail(job) → { status: 'found' | 'not_found' | 'skipped', email?, sourceUrl?, confidence?, reason?, error?, trace }
+ * findEmail(job, { maxCredits, usedQueries, knownDomain })
+ *   → { status: 'found' | 'not_found' | 'skipped', email?, sourceUrl?, confidence?, reason?, error?, trace }
+ * usedQueries: `findQueries` of earlier tries — those searches / pages are not run again.
+ * knownDomain: the official domain an earlier try found — reused instead of searching for it again.
+ * trace.queries = what this try ran (to add to `findQueries`). Errors carry `.trace` too (credits already spent).
  * Throws TavilyError / TavilyLimitError / AiError for the worker to handle.
  */
-export async function findEmail(job, { maxCredits = env.FIND_MAX_CREDITS } = {}) {
-  const trace = { domain: null, domainHow: '', domainSteps: [], domainCandidates: [], pages: [], candidates: [], credits: 0, tavilyCalls: 0, groq: { calls: 0, tokens: 0 }, mx: null, aiReason: '' };
-  const budget = creditBudget(maxCredits, trace);
+export async function findEmail(job, { maxCredits = env.FIND_MAX_CREDITS, usedQueries = [], knownDomain = '' } = {}) {
+  const trace = { domain: null, domainHow: '', domainSteps: [], domainCandidates: [], pages: [], candidates: [], credits: 0, tavilyCalls: 0, groq: { calls: 0, tokens: 0 }, mx: null, aiReason: '', queries: [] };
+  try {
+    return await findEmailSteps(job, trace, creditBudget(maxCredits, trace, new Set(usedQueries)), knownDomain);
+  } catch (err) {
+    err.trace = trace;
+    throw err;
+  }
+}
+
+async function findEmailSteps(job, trace, budget, knownDomain) {
   const notFound = (error) => ({ status: 'not_found', error, trace });
 
-  // A — official domain
-  const domain = await findDomain(job, budget, trace);
+  // A — official domain (an earlier try's domain is reused: it costs nothing)
+  let domain = knownDomain || null;
+  if (domain) trace.domainHow = 'found by an earlier search';
+  else domain = await findDomain(job, budget, trace);
   trace.domain = domain;
   if (!domain) return notFound(NOT_FOUND.domain);
 

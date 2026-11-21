@@ -46,8 +46,15 @@ export default function AiStatusLine({ jobs }) {
   );
 }
 
+// Same number as the backend (findWorker LOW_MONTHLY_CREDITS): below it, "not found" rows are not searched again
+// automatically — only with the "Find again" button.
+const LOW_MONTHLY_CREDITS = 50;
+
 function FinderLine({ finder, finding }) {
-  const credits = `Tavily credits ${finder.creditsUsedThisMonth}/${finder.monthlyBudget} this month`;
+  const low = finder.monthlyBudget - finder.creditsUsedThisMonth < LOW_MONTHLY_CREDITS;
+  const credits = `Tavily credits ${finder.creditsUsedThisMonth}/${finder.monthlyBudget} this month${
+    low ? ' · automatic re-searches off (under 50 left) — use Find again' : ''
+  }`;
   if (!finder.enabled) {
     return (
       <p className="ai-line ai-line--warn" role="status">

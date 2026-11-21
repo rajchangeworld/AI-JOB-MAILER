@@ -3,11 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api/index.js';
 import { useToast } from '../components/Toast.jsx';
 import { useAuth } from '../auth/useAuth.js';
+import { createRequestGate } from '../utils/requestGate.js';
 
 const AppContext = createContext(null);
 
 const JOBS_POLL_FAST_MS = 1500; // finding / drafting / sending
 const JOBS_POLL_QUEUED_MS = 5000; // only queued rows (they change once per gap)
+const JOBS_POLL_RETRY_MS = 3000; // an automatic retry (draft / email search) is due now
 const QUEUE_POLL_ACTIVE_MS = 5000; // send queue running
 const QUEUE_POLL_IDLE_MS = 30000;
 const REPLIES_POLL_MS = 60000; // the backend itself checks Gmail every few minutes
@@ -37,18 +39,20 @@ export function AppProvider({ children }) {
   const [connError, setConnError] = useState('');
 
   // ---- jobs
-  const jobsSeq = useRef(0);
+  const jobsGate = useRef(null);
+  if (!jobsGate.current) jobsGate.current = createRequestGate();
   const refreshJobs = useCallback(async () => {
-    const seq = ++jobsSeq.current;
+    const gate = jobsGate.current;
+    const ticket = gate.start();
     try {
       const data = await api.listJobs();
-      if (seq !== jobsSeq.current) return; // a newer request already answered
+      if (!gate.isCurrent(ticket)) return; // a newer request answered, or the list was changed locally since
       setJobs(data.jobs || []);
       setConnError('');
     } catch (e) {
-      if (seq === jobsSeq.current && e.status !== 401) setConnError(e.message); // 401 → being logged out
+      if (gate.isCurrent(ticket) && e.status !== 401) setConnError(e.message); // 401 → being logged out
     } finally {
-      if (seq === jobsSeq.current) setJobsLoaded(true);
+      if (gate.isCurrent(ticket)) setJobsLoaded(true);
     }
   }, []);
 
@@ -61,14 +65,24 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  /** Replace one job locally (after updateJob / regenerateDraft) without waiting for a poll */
+  /**
+   * Replace one job locally (after updateJob / regenerateDraft) without waiting for a poll.
+   * A listJobs already in flight was answered from the DB BEFORE this change → it is ignored, so a poll can
+   * never put the old draft back.
+   */
   const patchJob = useCallback((job) => {
+    jobsGate.current.invalidate();
     setJobs((list) => list.map((j) => (j.id === job.id ? { ...j, ...job } : j)));
   }, []);
-  const removeJob = useCallback((id) => setJobs((list) => list.filter((j) => j.id !== id)), []);
+  const removeJobs = useCallback((ids) => {
+    jobsGate.current.invalidate();
+    const gone = new Set(ids);
+    setJobs((list) => list.filter((j) => !gone.has(j.id)));
+  }, []);
+  const removeJob = useCallback((id) => removeJobs([id]), [removeJobs]);
   /** Swap in a whole new list (e.g. after a reorder). Any listJobs already in flight is ignored. */
   const replaceJobs = useCallback((list) => {
-    jobsSeq.current++;
+    jobsGate.current.invalidate();
     setJobs(list);
   }, []);
 
@@ -130,7 +144,16 @@ export function AppProvider({ children }) {
   // ---- polling: jobs fast while AI / a send is in progress, slower while rows only wait in the queue
   const fast = jobs.some((j) => ['finding', 'drafting', 'sending'].includes(j.status));
   const waiting = jobs.some((j) => j.status === 'queued');
-  const jobsPollMs = fast ? JOBS_POLL_FAST_MS : waiting ? JOBS_POLL_QUEUED_MS : null;
+  // the server runs automatic retries at job.nextRetryAt; around that time, look again until the row moves on
+  const retryTimes = jobs.filter((j) => j.nextRetryAt).map((j) => new Date(j.nextRetryAt).getTime());
+  const nextRetry = retryTimes.length ? Math.min(...retryTimes) : null;
+  const retryDue = nextRetry !== null && nextRetry - Date.now() < 5000;
+  const jobsPollMs = fast ? JOBS_POLL_FAST_MS : retryDue ? JOBS_POLL_RETRY_MS : waiting ? JOBS_POLL_QUEUED_MS : null;
+  useEffect(() => {
+    if (nextRetry === null) return undefined;
+    const t = setTimeout(refreshJobs, Math.min(Math.max(1000, nextRetry - Date.now() + 2500), 2 ** 31 - 1));
+    return () => clearTimeout(t);
+  }, [nextRetry, refreshJobs]);
   useEffect(() => {
     if (!jobsPollMs) return undefined;
     let stopped = false;
@@ -174,6 +197,7 @@ export function AppProvider({ children }) {
       refreshJobs,
       patchJob,
       removeJob,
+      removeJobs,
       replaceJobs,
       threads,
       unread,
@@ -192,6 +216,7 @@ export function AppProvider({ children }) {
       refreshJobs,
       patchJob,
       removeJob,
+      removeJobs,
       replaceJobs,
       threads,
       unread,

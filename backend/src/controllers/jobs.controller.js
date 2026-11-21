@@ -1,7 +1,11 @@
 import mongoose from 'mongoose';
-import { Job, JOB_LIMITS, JOB_STATUSES, LOCKED_STATUSES } from '../models/Job.js';
+import { BUSY_STATUSES, Job, JOB_LIMITS, JOB_STATUSES, LOCKED_STATUSES } from '../models/Job.js';
+import { Thread } from '../models/Thread.js';
+import { Message } from '../models/Message.js';
+import { SendLog } from '../models/SendLog.js';
 import { ApiError } from '../utils/http.js';
-import { companyFromEmail, emailDomain, normalizeCompany, normalizeRole } from '../utils/normalizeCompany.js';
+import { companyFromEmail, emailDomain, normalizeCompany } from '../utils/normalizeCompany.js';
+import { cleanRole } from '../utils/role.js';
 import { isEmail, normalizeEmail, throwIfErrors } from '../utils/validate.js';
 import { draftNow, enqueue, getAiStatus } from '../services/draftWorker.js';
 import { enqueue as enqueueFind, getFinderStatus } from '../services/findWorker.js';
@@ -20,7 +24,6 @@ const text = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v) 
 const oneLine = (v) => text(v).replace(/\s+/g, ' ').trim();
 const isObjectId = (id) => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id);
 
-const roleError = (input) => (input ? `Role is required — could not understand "${input}"` : 'Role is required');
 const tooLong = (label, max) => `${label} max ${max} characters`;
 
 // ---------------------------------------------------------------- rows + duplicate checks
@@ -34,7 +37,7 @@ function parseRow(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const email = normalizeEmail(text(r.email));
   const emailOk = !email || isEmail(email);
-  const roleInput = oneLine(r.role);
+  const role = cleanRole(r.role); // free text, 2–80 characters
   const about = text(r.about).trim();
   let company = oneLine(r.company);
   if (!company && email && emailOk) company = companyFromEmail(email);
@@ -42,7 +45,7 @@ function parseRow(raw) {
   const row = {
     company,
     email,
-    role: normalizeRole(roleInput),
+    role: role.role || '',
     about,
     companyKey: normalizeCompany(company),
     domain: emailOk ? emailDomain(email) : '',
@@ -57,7 +60,7 @@ function parseRow(raw) {
   } else if (company.length > JOB_LIMITS.company) {
     row.error = { field: 'company', message: tooLong('Company name', JOB_LIMITS.company) };
   } else if (!row.companyKey) row.error = { field: 'company', message: 'Company name does not look right' };
-  else if (!row.role) row.lateError = { field: 'role', message: roleError(roleInput) };
+  else if (!row.role) row.lateError = { field: 'role', message: role.error };
   else if (about.length > JOB_LIMITS.about) {
     row.lateError = { field: 'about', message: tooLong('"About the company"', JOB_LIMITS.about) };
   }
@@ -88,10 +91,11 @@ function createIndex() {
   };
 }
 
-/** The user's saved rows (any status, minus `excludeId`), indexed for duplicate checks */
-async function savedIndex(userId, excludeId) {
+/** The user's saved rows (any status, minus `excludeId` / rows of `excludeCompanyKey`), indexed for duplicate checks */
+async function savedIndex(userId, excludeId, { excludeCompanyKey } = {}) {
   const filter = { user: userId };
   if (excludeId) filter._id = { $ne: excludeId };
+  if (excludeCompanyKey) filter.companyKey = { $ne: excludeCompanyKey };
   const saved = await Job.find(filter).select('company companyKey email status sentAt').sort({ order: 1, _id: 1 }).lean();
   const index = createIndex();
   for (const j of saved) index.add({ companyKey: j.companyKey, email: j.email, domain: emailDomain(j.email) }, j);
@@ -195,6 +199,14 @@ function assertUnlocked(job, verb) {
     throw ApiError.conflict(`${job.company}: ${LOCKED_REASON[job.status]} — cannot ${verb} it`);
   }
 }
+
+/** Queued / sending rows can't be deleted or archived — Cancel first. null = OK. */
+const busyReason = (job, verb) =>
+  BUSY_STATUSES.includes(job.status)
+    ? job.status === 'queued'
+      ? `${job.company} is queued to send — Cancel it first, then ${verb}`
+      : `${job.company} is being sent right now — wait until it is done`
+    : null;
 
 const STATUS_CHANGED = 'The status of this company just changed — refresh the page and try again';
 
@@ -425,10 +437,9 @@ export async function updateJob(req, res) {
     else updates.email = email;
   }
   if (has('role')) {
-    const input = oneLine(body.role);
-    const role = normalizeRole(input);
-    if (!role) errors.role = roleError(input);
-    else updates.role = role;
+    const role = cleanRole(body.role);
+    if (role.error) errors.role = role.error;
+    else updates.role = role.role;
   }
   if (has('about')) {
     const about = text(body.about).trim();
@@ -452,10 +463,17 @@ export async function updateJob(req, res) {
   const nextEmail = updates.email ?? job.email;
   const emailChanged = nextEmail !== job.email;
 
+  // "Send again" copy: it stays a copy of the same company (its other email address is fine)
+  if (job.allowDuplicate && 'company' in updates && normalizeCompany(updates.company) !== job.companyKey) {
+    throw ApiError.conflict('This is a "Send again" copy — the company cannot be changed. Delete it and add the company instead.');
+  }
+
   // One company = one email: the new name / email must not match any OTHER row
   if (nextCompany !== job.company || emailChanged) {
     const row = { companyKey: normalizeCompany(nextCompany), email: nextEmail, domain: emailDomain(nextEmail) };
-    const hit = (await savedIndex(req.user._id, job._id)).match(row);
+    // a "Send again" copy may share its own company's rows — but no other company's email / domain
+    const index = await savedIndex(req.user._id, job._id, job.allowDuplicate ? { excludeCompanyKey: job.companyKey } : {});
+    const hit = index.match(row);
     if (hit) {
       throw ApiError.conflict(
         `${hit.item.company} is already in the list${via(hit)} — each company gets only one email`
@@ -465,6 +483,9 @@ export async function updateJob(req, res) {
 
   const set = { ...updates };
   if ('company' in updates) set.companyKey = normalizeCompany(updates.company);
+  if ('company' in updates && set.companyKey !== job.companyKey) {
+    Object.assign(set, { findQueries: [], findDomain: '', findCredits: 0, findAttempts: 0 }); // another company's searches
+  }
   if (emailChanged) {
     set.emailSource = nextEmail ? 'user' : ''; // a typed email replaces whatever AI found
     set.emailConfidence = '';
@@ -480,23 +501,32 @@ export async function updateJob(req, res) {
 
   let draftAfter = false;
   let findAfter = false;
-  if (['not_found', 'pending', 'finding', 'skipped'].includes(job.status) && emailChanged && nextEmail) {
+  if (['not_found', 'pending', 'finding', 'skipped', 'draft_failed'].includes(job.status) && emailChanged && nextEmail) {
     set.status = 'pending'; // the same row goes back into the pipeline (an in-flight find is discarded) …
     set.error = '';
     set.emailFoundAt = null;
+    set.nextRetryAt = null;
     draftAfter = true; // … and gets drafted right away
   } else if (job.status === 'drafting' || job.status === 'finding') {
     // the in-flight draft / search used the old values: it will be discarded, so start again
     set.status = 'pending';
     set.error = '';
+    set.nextRetryAt = null;
     draftAfter = Boolean(nextEmail);
     findAfter = !nextEmail;
   } else if (job.status === 'pending' && emailChanged && !nextEmail) {
     set.error = '';
+    set.nextRetryAt = null;
     findAfter = true; // email removed → let the finder look for one
+  } else if (job.status === 'draft_failed' && draftInputChanged && nextEmail) {
+    set.status = 'pending'; // something the draft is written from changed → try again
+    set.error = '';
+    draftAfter = true;
   } else if (job.status === 'drafted') {
-    if (textEdited) set.draftStale = false; // the user wrote the text themselves
-    else if (draftInputChanged) set.draftStale = true; // keep the draft, suggest Regenerate
+    if (textEdited) {
+      set.draftStale = false; // the user wrote the text themselves
+      set.draftEdited = true; // Regenerate asks before replacing it
+    } else if (draftInputChanged) set.draftStale = true; // keep the draft, suggest Regenerate
   }
 
   let updated;
@@ -533,6 +563,13 @@ export async function processJobs(req, res) {
   if (ids !== undefined && (!Array.isArray(ids) || ids.length > 1000)) {
     throw ApiError.badRequest('Send { ids: [jobId, …] } (max 1000), or no ids for all pending rows');
   }
+  if (Array.isArray(ids) && ids.length) {
+    // "Try again" on a row whose automatic retries ran out → start over
+    await Job.updateMany(
+      { user: req.user._id, _id: { $in: ids.filter(isObjectId) }, status: 'draft_failed' },
+      { $set: { status: 'pending', error: '', draftAttempts: 0, nextRetryAt: null } },
+    );
+  }
   const drafts = await enqueue(req.user._id, ids);
   const finds = await enqueueFind(req.user._id, ids);
   const message = [finds.message, drafts.message].filter(Boolean).join(' · ');
@@ -554,16 +591,20 @@ const FIND_BLOCKED = {
   skipped: 'This row was skipped — add the email yourself (Edit)',
 };
 
-/** POST /api/jobs/:id/find 🔒 → { job, message? }. Search again, for 'not_found' rows or 'pending' rows without email. */
+/**
+ * POST /api/jobs/:id/find 🔒 → { job, message? }. "Find again" (manual): one more search, for 'not_found' rows or
+ * 'pending' rows without email. It uses searches this row hasn't run yet; no automatic retry follows it.
+ */
 export async function findAgain(req, res) {
   const job = await findOwnJob(req);
   const allowed = job.status === 'not_found' || (job.status === 'pending' && !job.email);
   if (!allowed) throw ApiError.conflict(job.email && job.status === 'pending' ? 'Email already set' : FIND_BLOCKED[job.status] || 'Cannot find an email in this status');
-  if (job.status === 'not_found') {
-    const r = await Job.updateOne({ _id: job._id, user: req.user._id, status: 'not_found' }, { $set: { status: 'pending', error: '' } });
-    if (!r.modifiedCount) throw ApiError.conflict(STATUS_CHANGED);
-  }
-  const { message } = await enqueueFind(req.user._id, [job.id]);
+  const r = await Job.updateOne(
+    { _id: job._id, user: req.user._id, status: job.status },
+    { $set: { status: 'pending', error: '', nextRetryAt: null } },
+  );
+  if (!r.modifiedCount) throw ApiError.conflict(STATUS_CHANGED);
+  const { message } = await enqueueFind(req.user._id, [job.id], { manual: true });
   const fresh = await Job.findById(job._id);
   res.json({ job: fresh.toPublic(), ...(message && { message }) });
 }
@@ -576,15 +617,18 @@ const REGEN_BLOCKED = {
   skipped: 'This row was skipped — cannot regenerate',
 };
 
-/** POST /api/jobs/:id/regenerate 🔒 → { job }. Drafts now (waits for the AI), for pending-with-email / drafted rows. */
+/**
+ * POST /api/jobs/:id/regenerate 🔒 → { job, unchanged }. Drafts now (waits for the AI), for pending-with-email /
+ * drafted / draft_failed rows. The current text is sent along: "write a clearly different version".
+ */
 export async function regenerateDraft(req, res) {
   const job = await findOwnJob(req);
-  if (!['pending', 'drafted'].includes(job.status)) {
+  if (!['pending', 'drafted', 'draft_failed'].includes(job.status)) {
     throw ApiError.conflict(REGEN_BLOCKED[job.status] || 'Cannot regenerate in this status');
   }
-  if (!job.email && job.status === 'pending') throw ApiError.conflict('Add an email first — a draft needs an email');
-  const updated = await draftNow(job);
-  res.json({ job: updated.toPublic() });
+  if (!job.email) throw ApiError.conflict('Add an email first — a draft needs an email');
+  const { job: updated, unchanged } = await draftNow(job);
+  res.json({ job: updated.toPublic(), unchanged });
 }
 
 /** GET /api/jobs/ai-status 🔒 → { enabled, model, busy, queued, pausedUntil, draftsToday, finder: { … } } */
@@ -593,15 +637,126 @@ export async function aiStatus(req, res) {
   res.json({ ...drafts, finder });
 }
 
-/** DELETE /api/jobs/:id 🔒 → { ok: true }. 409 while queued / sending / sent. */
+// ---------------------------------------------------------------- delete / archive
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Permanently delete one row + its reply thread and messages. false = it changed meanwhile (got queued …).
+ * A sent row stays in the 24h daily-limit count (SendLog) — the email did go out through Gmail.
+ */
+async function removeJob(job) {
+  const { deletedCount } = await Job.deleteOne({ _id: job._id, user: job.user, status: { $nin: BUSY_STATUSES } });
+  if (!deletedCount) return false;
+  if (job.sentAt && ['test', 'live'].includes(job.sentMode) && Date.now() - job.sentAt.getTime() < DAY) {
+    await SendLog.create({ user: job.user, sentAt: job.sentAt, sentMode: job.sentMode });
+  }
+  const threads = await Thread.find({ user: job.user, job: job._id }).select('_id').lean();
+  if (threads.length) {
+    const ids = threads.map((t) => t._id);
+    await Message.deleteMany({ user: job.user, thread: { $in: ids } });
+    await Thread.deleteMany({ user: job.user, _id: { $in: ids } });
+  }
+  return true;
+}
+
+/**
+ * DELETE /api/jobs/:id 🔒 → { ok: true }. 409 while queued / sending (Cancel first).
+ * Sent rows can be deleted: the one-email-per-company check then no longer knows this company was emailed.
+ */
 export async function deleteJob(req, res) {
   const job = await findOwnJob(req);
-  assertUnlocked(job, 'delete');
-  const { deletedCount } = await Job.deleteOne({
-    _id: job._id,
-    user: req.user._id,
-    status: { $nin: LOCKED_STATUSES },
-  });
-  if (!deletedCount) throw ApiError.conflict(STATUS_CHANGED);
+  const busy = busyReason(job, 'delete');
+  if (busy) throw ApiError.conflict(busy);
+  if (!(await removeJob(job))) throw ApiError.conflict(STATUS_CHANGED);
   res.json({ ok: true });
+}
+
+/** Archive = hidden in the app only. Sending, counts and duplicate checks don't look at it. */
+async function setArchived(job, archived) {
+  const r = await Job.updateOne(
+    { _id: job._id, user: job.user, status: { $nin: BUSY_STATUSES } },
+    archived ? { $set: { archived: true, archivedAt: new Date() } } : { $set: { archived: false }, $unset: { archivedAt: 1 } },
+  );
+  return r.matchedCount > 0;
+}
+
+/** PATCH /api/jobs/:id/archive 🔒 { archived: true | false } → { job }. 409 while queued / sending. */
+export async function archiveJob(req, res) {
+  const job = await findOwnJob(req);
+  const archived = req.body?.archived !== false;
+  const busy = archived && busyReason(job, 'archive');
+  if (busy) throw ApiError.conflict(busy);
+  if (!(await setArchived(job, archived))) throw ApiError.conflict(STATUS_CHANGED);
+  res.json({ job: (await Job.findById(job._id)).toPublic() });
+}
+
+const BULK_ACTIONS = ['archive', 'unarchive', 'delete'];
+
+/**
+ * POST /api/jobs/bulk-action 🔒 { ids, action: 'archive' | 'unarchive' | 'delete' }
+ * → { action, done: [id], skipped: [{ id, company, reason }] }. Queued / sending rows are skipped (Cancel first).
+ */
+export async function bulkAction(req, res) {
+  const { ids, action } = req.body || {};
+  if (!BULK_ACTIONS.includes(action)) throw ApiError.badRequest(`action must be one of: ${BULK_ACTIONS.join(', ')}`);
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_ROWS) throw ApiError.badRequest(`Send { ids: [jobId, …] } (1–${MAX_ROWS})`);
+  if (!ids.every(isObjectId)) throw ApiError.badRequest('ids contains an invalid id');
+
+  const jobs = await Job.find({ user: req.user._id, _id: { $in: [...new Set(ids)] } });
+  const done = [];
+  const skipped = [];
+  for (const job of jobs) {
+    const busy = action !== 'unarchive' && busyReason(job, action);
+    if (busy) {
+      skipped.push({ id: job.id, company: job.company, reason: busy });
+      continue;
+    }
+    const ok = action === 'delete' ? await removeJob(job) : await setArchived(job, action === 'archive');
+    if (ok) done.push(job.id);
+    else skipped.push({ id: job.id, company: job.company, reason: STATUS_CHANGED });
+  }
+  const found = new Set(jobs.map((j) => j.id));
+  for (const id of ids) if (!found.has(id)) skipped.push({ id, company: '', reason: 'Not in the list any more' });
+  res.json({ action, done, skipped });
+}
+
+// ---------------------------------------------------------------- send again
+
+/**
+ * POST /api/jobs/:id/send-again 🔒 → 201 { job }. Only after the user confirmed it, for a SENT row:
+ * a new copy (pending → AI writes a new draft → 'drafted') with allowDuplicate = true, the only kind of row the
+ * send worker lets past the one-email-per-company check. Daily limit and gap still apply.
+ */
+export async function sendAgain(req, res) {
+  const job = await findOwnJob(req);
+  if (job.status !== 'sent') throw ApiError.conflict('Only sent companies can be emailed again');
+  if (!job.email) throw ApiError.conflict('This row has no email address');
+  const open = await Job.findOne({ user: req.user._id, companyKey: job.companyKey, allowDuplicate: true, status: { $nin: ['sent', 'failed', 'skipped'] } })
+    .select('company')
+    .lean();
+  if (open) throw ApiError.conflict(`A "Send again" email for ${open.company} is already waiting in the list — send or delete that one first`);
+
+  const last = await Job.findOne({ user: req.user._id }).sort({ order: -1 }).select('order').lean();
+  const copy = await Job.create({
+    user: req.user._id,
+    company: job.company,
+    companyKey: job.companyKey,
+    email: job.email,
+    emailSource: job.emailSource,
+    emailConfidence: job.emailConfidence,
+    role: job.role,
+    about: job.about,
+    status: 'pending',
+    order: (last?.order ?? 0) + 1,
+    allowDuplicate: true,
+    copyOf: job._id,
+    dupConfirmedAt: new Date(),
+  });
+  try {
+    await enqueue(req.user._id, [copy.id]); // a new AI draft, told not to repeat the email they already got
+  } catch (err) {
+    console.error(`✖ could not queue AI work: ${err.message}`); // stays 'pending'; "Try again" works
+  }
+  res.status(201).json({ job: ((await Job.findById(copy._id)) || copy).toPublic() });
 }

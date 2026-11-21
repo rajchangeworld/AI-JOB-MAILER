@@ -6,6 +6,8 @@ import { startDraftWorker } from './services/draftWorker.js';
 import { startFindWorker } from './services/findWorker.js';
 import { startSendWorker } from './services/sendWorker.js';
 import { startReplyWorker, stopReplyWorker } from './services/replyWorker.js';
+import { startRetryWorker, stopRetryWorker } from './services/retryWorker.js';
+import { migrateJobs } from './models/migrate.js';
 import { maskEmail } from './utils/mailer.js';
 
 async function main() {
@@ -17,6 +19,13 @@ async function main() {
         '  Is MongoDB running? macOS: brew services start mongodb-community\n'
     );
     process.exit(1);
+  }
+
+  try {
+    const m = await migrateJobs(); // "Send again" copies: the one-row-per-company index leaves them out
+    if (m.droppedOldIndex) console.log(`  Companies: one-row-per-company index updated for "Send again" (${m.flagged} rows)`);
+  } catch (err) {
+    console.error(`✖ Could not update the companies index: ${err.message} — "Send again" may fail until it is fixed`);
   }
 
   try {
@@ -39,6 +48,13 @@ async function main() {
     }
   } catch (err) {
     console.error(`✖ Send worker could not start: ${err.message}`);
+  }
+
+  let retryWaiting = 0;
+  try {
+    retryWaiting = await startRetryWorker(); // 30s draft / email-finder retries (never sends)
+  } catch (err) {
+    console.error(`✖ Retry worker could not start: ${err.message}`);
   }
 
   // Replies: same Gmail login as sending. A wrong App Password would fail IMAP too → don't poll with it.
@@ -98,9 +114,10 @@ async function main() {
         ? `  Replies: on (checks Gmail every ${env.REPLY_POLL_MINUTES} min, read-only${env.IMAP_FAKE ? ' — FAKE empty mailbox' : ''})`
         : `  Replies: OFF — ${replyState.reason}`,
     );
+    console.log(`  Auto-retry: failed drafts / emails not found are tried again every 30s${retryWaiting ? ` (${retryWaiting} waiting)` : ''}`);
     console.log(
       env.FINDER_ENABLED
-        ? `  Email finder: on (max ${env.FIND_MAX_CREDITS} Tavily credits/company, budget ${env.TAVILY_MONTHLY_CREDITS}/month)`
+        ? `  Email finder: on (max ${env.FIND_MAX_CREDITS} Tavily credits/search, budget ${env.TAVILY_MONTHLY_CREDITS}/month)`
         : `  Email finder: OFF — set TAVILY_API_KEY${env.AI_ENABLED ? '' : ' and GROQ_API_KEY'} in backend/.env`,
     );
   });
@@ -108,6 +125,7 @@ async function main() {
   const shutdown = (signal) => {
     console.log(`\n${signal} received — shutting down`);
     stopReplyWorker();
+    stopRetryWorker();
     server.close(() => {
       disconnectDB().finally(() => process.exit(0));
     });

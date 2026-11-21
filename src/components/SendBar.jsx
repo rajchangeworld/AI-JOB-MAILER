@@ -71,7 +71,7 @@ export default function SendBar() {
             <span className="send-bar__paused">
               <Icon name="clock" size={14} /> <strong>{pr.title}</strong>
               {pr.help && ` — ${pr.help}`}
-              {active && ` · ${queue.queued} queue me`}
+              {active && ` · ${queue.queued} in the queue`}
             </span>
           ) : active ? (
             <span className="send-bar__progress">
@@ -107,7 +107,7 @@ export default function SendBar() {
               {busy === 'resume' && <Spinner />} Resume
             </button>
           )}
-          {!live && testSent > 0 && (
+          {testSent > 0 && (
             <button type="button" className="btn btn--sm btn--ghost" onClick={resetTests} disabled={Boolean(busy)}>
               {busy === 'reset' && <Spinner />} Reset test sends ({testSent})
             </button>

@@ -29,12 +29,15 @@ export function createRestApi({ request, refreshSession }) {
     previewJobs: (rows, opts) => post('/jobs/preview', { rows }, opts), // → { rows: [{ …, result, message }], summary }
     createJobs: (rows) => post('/jobs/bulk', { rows }), // → { created, jobs, skipped }
     updateJob: (id, data) => request(`/jobs/${id}`, { method: 'PATCH', body: data }), // → { job }
-    deleteJob: (id) => request(`/jobs/${id}`, { method: 'DELETE' }), // → { ok }
+    deleteJob: (id) => request(`/jobs/${id}`, { method: 'DELETE' }), // → { ok } (also its reply thread)
+    archiveJob: (id, archived = true) => request(`/jobs/${id}/archive`, { method: 'PATCH', body: { archived } }), // → { job }
+    bulkJobAction: (ids, action) => post('/jobs/bulk-action', { ids, action }), // archive | unarchive | delete → { done, skipped }
+    sendAgain: (id) => post(`/jobs/${id}/send-again`), // sent row → a confirmed copy with a new draft → { job }
     reorderJobs: (ids) => request('/jobs/reorder', { method: 'PATCH', body: { ids } }), // → { jobs }
 
     // ---- jobs: AI drafts (backend ready)
     processJobs: (ids) => post('/jobs/process', ids ? { ids } : {}), // queue pending rows with an email → { started, message? }
-    regenerateDraft: (id) => post(`/jobs/${id}/regenerate`), // drafts now, waits for the AI → { job }
+    regenerateDraft: (id) => post(`/jobs/${id}/regenerate`), // a clearly different draft, waits for the AI → { job, unchanged }
     getAiStatus: () => request('/jobs/ai-status'), // → { enabled, model, busy, queued, pausedUntil, draftsToday, finder }
     findEmail: (id) => post(`/jobs/${id}/find`), // search again (not_found / pending without email) → { job, message? }
 
@@ -82,6 +85,9 @@ export const {
   createJobs,
   updateJob,
   deleteJob,
+  archiveJob,
+  bulkJobAction,
+  sendAgain,
   reorderJobs,
   processJobs,
   regenerateDraft,

@@ -1,57 +1,17 @@
-// Shared constants: roles, job statuses, reply categories, filters.
-
-export const ROLES = [
-  { value: 'auto', label: 'Auto', title: 'Auto (AI decides)' },
-  { value: 'frontend', label: 'Frontend', title: 'Frontend Developer' },
-  { value: 'backend', label: 'Backend', title: 'Backend Developer' },
-  { value: 'mern', label: 'MERN', title: 'MERN Stack Developer' },
-  { value: 'react-native', label: 'React Native', title: 'React Native Developer' },
-];
-
-export const ROLE_VALUES = ROLES.map((r) => r.value);
-// What a company row can have (the backend requires one of these — no "auto")
-export const JOB_ROLES = ROLES.filter((r) => r.value !== 'auto');
-export const JOB_ROLE_LABEL = Object.fromEntries(JOB_ROLES.map((r) => [r.value, r.label]));
-export const ROLE_LABEL = Object.fromEntries(ROLES.map((r) => [r.value, r.label]));
-export const ROLE_TITLE = Object.fromEntries(ROLES.map((r) => [r.value, r.title]));
-
-// Words people type for a role -> canonical role value
-export const ROLE_ALIASES = {
-  frontend: 'frontend',
-  'front end': 'frontend',
-  'front-end': 'frontend',
-  fe: 'frontend',
-  react: 'frontend',
-  reactjs: 'frontend',
-  'react.js': 'frontend',
-  backend: 'backend',
-  'back end': 'backend',
-  'back-end': 'backend',
-  be: 'backend',
-  node: 'backend',
-  nodejs: 'backend',
-  'node.js': 'backend',
-  mern: 'mern',
-  fullstack: 'mern',
-  'full stack': 'mern',
-  'full-stack': 'mern',
-  'react native': 'react-native',
-  'react-native': 'react-native',
-  reactnative: 'react-native',
-  rn: 'react-native',
-  auto: 'auto',
-};
+// Shared constants: job statuses, reply categories, filters. (Roles are free text — see utils/role.js.)
 
 // Job lifecycle:
 // pending → finding → (not_found | drafting) → drafted → queued → sending → (sent | failed | skipped)
+// drafting → draft_failed once the automatic retries ran out ("Try again")
 // Approving a draft puts it straight into the queue. Nothing is sent without approval.
 export const STATUS = {
   pending: { label: 'Pending', tone: 'muted' },
   finding: { label: 'Finding email', tone: 'info', spin: true },
   not_found: { label: 'Email not found', tone: 'warning' },
   drafting: { label: 'Drafting', tone: 'info', spin: true },
+  draft_failed: { label: 'Draft failed', tone: 'error' },
   drafted: { label: 'Draft ready', tone: 'accent' },
-  queued: { label: 'Queue me', tone: 'accent-outline', icon: 'clock' },
+  queued: { label: 'Queued', tone: 'accent-outline', icon: 'clock' },
   sending: { label: 'Sending', tone: 'info', spin: true },
   sent: { label: 'Sent', tone: 'success' },
   failed: { label: 'Failed', tone: 'error' },
@@ -62,8 +22,14 @@ export const STATUS = {
 export const ACTIVE_STATUSES = ['finding', 'drafting', 'queued', 'sending'];
 // Read-only: no edit / regenerate / approve. "sent" is locked forever.
 export const LOCKED_STATUSES = ['queued', 'sending', 'sent', 'skipped'];
-// Can't be deleted
+// Can't be edited or moved (the backend answers 409)
 export const UNDELETABLE_STATUSES = ['queued', 'sending', 'sent'];
+// Can't be deleted or archived — Cancel first. Sent rows CAN be archived / deleted.
+export const BUSY_STATUSES = ['queued', 'sending'];
+
+// Automatic retries (the timing lives on the server: job.nextRetryAt)
+export const DRAFT_AUTO_RETRIES = 5; // after the first failed draft
+export const FIND_MAX_TRIES = 3; // the first search + 2 automatic retries
 // Rows the "Find emails + Draft" button runs on
 export const PROCESSABLE_STATUSES = ['pending', 'failed'];
 
@@ -149,13 +115,13 @@ export const SKILL_SUGGESTIONS = [
 
 // Bulk-add sample: Company, email, role, about. Shows a given email, AI lookups, every separator,
 // a company name taken from the email, a duplicate (Swiggy Pvt Ltd) and a line without a role (Groww).
-export const SAMPLE_INPUT = `Razorpay, careers@razorpay.com, frontend, Payments gateway for Indian businesses
-Zomato, , react native, Food delivery app
-Swiggy, hr@swiggy.in, mern
-Freshworks, , backend, CRM software company
+export const SAMPLE_INPUT = `Razorpay, careers@razorpay.com, Frontend Developer, Payments gateway for Indian businesses
+Zomato, , React Native Developer, Food delivery app
+Swiggy, hr@swiggy.in, SDE-1 Backend
+Freshworks, , Flutter Developer, CRM software company
 hr@cred.club, mern
 Postman | backend | API platform used by developers
 Chargebee; fe
-BrowserStack\tfull stack
+BrowserStack\tUI/UX Intern
 Swiggy Pvt Ltd, , react native
 Groww`;

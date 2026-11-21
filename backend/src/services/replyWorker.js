@@ -19,6 +19,7 @@ import { AiLimitError } from './groq.js';
 import { connectImap, fakeImap, imapErrorCode } from './imapClient.js';
 import { classifyReply } from './replyAi.js';
 import { buildIndex, matchBounce, matchHeaders, parseFull, parseHeaderLines } from './replyParser.js';
+import { roleTitle } from '../utils/role.js';
 
 const DAY = 24 * 60 * 60_000;
 export const FIRST_RUN_DAYS = 30;
@@ -167,7 +168,7 @@ async function threadFor(job, parsed, bounce) {
         user: job.user,
         job: job._id,
         company: job.company,
-        role: job.role,
+        role: roleTitle(job.role),
         fromEmail: bounce ? '' : parsed.from,
         fromName: bounce ? '' : parsed.fromName,
         category: bounce ? 'bounce' : 'unclassified',
@@ -260,7 +261,7 @@ export async function classifyPending() {
     }
     let r;
     try {
-      r = await deps.classify({ company: job.company, role: job.role, mySubject: job.subject, theirReply: last.text });
+      r = await deps.classify({ company: job.company, role: roleTitle(job.role), mySubject: job.subject, theirReply: last.text });
     } catch (err) {
       if (err instanceof AiLimitError) {
         pauseDrafts(err.resetAt); // one Groq quota for drafts, finder and replies

@@ -1,7 +1,35 @@
-import { STATUS, UNDELETABLE_STATUSES } from './constants.js';
+import { BUSY_STATUSES, DRAFT_AUTO_RETRIES, FIND_MAX_TRIES, STATUS, UNDELETABLE_STATUSES } from './constants.js';
 
-/** queued / sending / sent rows can't be edited, deleted or moved (the backend answers 409) */
+/** queued / sending / sent rows can't be edited or moved (the backend answers 409) */
 export const isLocked = (job) => UNDELETABLE_STATUSES.includes(job.status);
+
+/** queued / sending rows can't be deleted or archived → the reason (tooltip), else '' */
+export function busyReason(job) {
+  if (!BUSY_STATUSES.includes(job.status)) return '';
+  return job.status === 'queued' ? 'Queued to send — Cancel it first' : 'Being sent right now — wait until it is done';
+}
+
+/**
+ * A scheduled automatic retry → { kind: 'draft' | 'find', at, label } ("Retry 2 of 5"), else null.
+ * Groq's daily limit also uses nextRetryAt: then `limit` is true (wait for the reset, no "x of y").
+ */
+export function retryInfo(job) {
+  if (!job.nextRetryAt) return null;
+  if (job.status === 'pending' && job.email) {
+    const limit = /daily free limit/i.test(job.error || '');
+    return { kind: 'draft', at: job.nextRetryAt, limit, label: limit ? '' : `retry ${job.draftAttempts} of ${DRAFT_AUTO_RETRIES}` };
+  }
+  if (job.status === 'not_found') {
+    return { kind: 'find', at: job.nextRetryAt, limit: false, label: `search ${job.findAttempts + 1} of ${FIND_MAX_TRIES}` };
+  }
+  return null;
+}
+
+/** true when version `a` (an updatedAt) is older than `b` — the draft drawer never steps back to it */
+export const isOlderVersion = (a, b) => Boolean(a && b) && new Date(a).getTime() < new Date(b).getTime();
+
+/** "This company was already emailed on 20 Nov 2026" date part */
+export const sentDate = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** "Sent 20 Nov" / "Draft ready" — the bit in "Already in the list (…)" */
 export function existingLabel(status, sentAt) {

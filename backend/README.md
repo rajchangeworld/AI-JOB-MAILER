@@ -185,11 +185,15 @@ Every route only reads and writes the logged-in user's own rows.
 | GET | `/jobs/stats` | | `{ total, pending, finding, not_found, drafting, drafted, queued, sending, sent, failed, skipped }` |
 | PATCH | `/jobs/reorder` | `{ ids: [...] }` new order of movable rows | `{ jobs }`. The listed rows swap positions among themselves; locked rows and rows not listed stay put |
 | PATCH | `/jobs/:id` | `{ company?, email?, role?, about?, subject?, body? }` | `{ job }` |
-| DELETE | `/jobs/:id` | | `{ ok: true }` |
+| DELETE | `/jobs/:id` | | `{ ok: true }`. Deletes the row for good, with its reply thread + messages. `409` while `queued` / `sending` (Cancel first) |
+| PATCH | `/jobs/:id/archive` | `{ archived: true \| false }` | `{ job }`. `409` while `queued` / `sending` |
+| POST | `/jobs/bulk-action` | `{ ids, action: 'archive' \| 'unarchive' \| 'delete' }` | `{ action, done: [id], skipped: [{ id, company, reason }] }` — queued / sending rows are skipped |
+| POST | `/jobs/:id/send-again` | | `201 { job }` — see "Send again" below |
 
 ```ts
-job = { id, company, email, role /* frontend | backend | mern | react-native */, about /* ≤1000 */,
+job = { id, company, email, role /* free text, e.g. "Flutter Developer" */, about /* ≤1000 */,
         status, order, subject, body, error, emailSource /* 'user' when typed */, emailConfidence,
+        archived, archivedAt, allowDuplicate, copyOf, nextRetryAt, draftAttempts, findAttempts, draftEdited,
         sentAt, createdAt, updatedAt }
 ```
 
@@ -201,16 +205,34 @@ job = { id, company, email, role /* frontend | backend | mern | react-native */,
    `swiggy`), exact email, or the same non-personal email domain (`@swiggy.in`, subdomains included):
    a saved row (any status) → `already_added` (+ `existingStatus`, `existingSentAt`), an earlier row in the
    same request → `duplicate_in_batch`.
-3. `role` is required (`fe`, `react`, `backend`, `node`, `mern`, `full stack`, `rn`, … are understood) →
-   else `invalid` "Role is required". Checked after duplicates, because fixing the role wouldn't help a duplicate.
+3. `role` is free text, used exactly as written ("Flutter Developer", "SDE-1 Backend", "UI/UX Intern"): trimmed,
+   spaces collapsed, 2–80 characters → else `invalid` with the reason. A bare old shortcut (`fe`, `be`, `mern`,
+   `full stack`, `rn`, …) becomes its old title ("Frontend Developer" …). Rows saved before free text keep their slug
+   in the DB and are shown / drafted with that title. Checked after duplicates, because fixing the role wouldn't help
+   a duplicate.
 
 `summary = { new, withEmail, withoutEmail, duplicates, alreadyAdded, invalid, roleMissing }`.
-New rows are saved as `pending`, in the order given, at the bottom of the list. A unique index on
-`{ user, companyKey }` also stops two parallel requests from adding the same company twice.
+New rows are saved as `pending`, in the order given, at the bottom of the list. A unique index
+(`one_row_per_company`: `{ user, companyKey }` for rows with `allowDuplicate: false`) also stops two parallel
+requests from adding the same company twice. On startup `migrateJobs()` swaps the old `{ user, companyKey }`
+unique index for it (idempotent).
 
-**Locked rows:** while a row is `queued`, `sending` or `sent`, PATCH, DELETE and reorder answer `409`. Updates
-also check that the status hasn't changed since the row was read. Adding an email to a `not_found` row puts
-it back to `pending`.
+**Locked rows:** while a row is `queued`, `sending` or `sent`, PATCH and reorder answer `409`; DELETE and archive
+only while `queued` / `sending` (sent rows can be archived or deleted). Updates also check that the status hasn't
+changed since the row was read. Adding an email to a `not_found` row puts it back to `pending`.
+
+**Archive** only hides a row in the app: the send queue ("Send all drafts" still includes an archived draft — the
+send dialog says so), the counts and the one-email-per-company check treat it like any other row.
+
+**Delete** of a sent row: the one-email-per-company check no longer knows the company. The send itself keeps
+counting toward the 24h daily limit (a `SendLog` entry with only a time and mode, removed after 2 days).
+
+**Send again** (`POST /jobs/:id/send-again`, only for a `sent` row, only after the user confirmed it in the app):
+a new copy of the row (`pending` → new AI draft → `drafted`) with `allowDuplicate: true`, `copyOf` and
+`dupConfirmedAt`. Its first draft gets the email the company already received as `previousDraft` ("write a clearly
+different version"). The send worker skips the one-email-per-company check ONLY for such confirmed copies, and only
+against the same company's own rows; other rows that match a sent company are still `skipped`. The daily limit and
+the gap apply as usual. One open copy per company (`409` while one is unsent). A copy's company can't be changed.
 
 ### AI drafts (Groq)
 
@@ -220,7 +242,7 @@ Rows without an email stay `pending` (email finding comes later). Nothing is sen
 | Method | Path | Body | Success |
 |---|---|---|---|
 | POST | `/jobs/process` | `{ ids? }` | `{ started, message? }`. Queues the given rows (or all your `pending` rows with an email) |
-| POST | `/jobs/:id/regenerate` | | `{ job }`. Drafts now and waits for the AI. `pending` (with email) or `drafted` only, else `409`. AI off / daily limit → `503` with the message |
+| POST | `/jobs/:id/regenerate` | | `{ job, unchanged }`. Drafts now and waits for the AI. `pending` (with email), `drafted` or `draft_failed`, else `409`. AI off / daily limit → `503` with the message |
 | GET | `/jobs/ai-status` | | `{ enabled, model, busy, queued, pausedUntil, draftsToday }` (your rows only) |
 
 Also:
@@ -254,8 +276,22 @@ tokens/min). Startup prints `AI drafts: on (model …)` or `AI drafts: OFF`.
 `draftWorker.js` is the in-process queue (one server instance):
 - Rows are processed in `order`.
 - A result is saved only if the row is still `drafting` and unchanged, so an edit or delete during drafting wins.
-- Daily limit → pause; the remaining rows wait with "Groq daily free limit used up — … (~HH:MM)", and everything resumes on its own after the reset.
-- On startup, rows stuck in `drafting` are queued again. With a key set, rows parked by "AI off" / the daily limit are queued too.
+- Daily limit → pause; the remaining rows wait with "Groq daily free limit used up — … (~HH:MM)" and `nextRetryAt` = the reset time, and everything resumes on its own after the reset.
+- On startup, rows stuck in `drafting` are queued again. With a key set, rows parked by "AI off" / the daily limit are queued too (a known reset time in the future is waited for).
+
+**Regenerate** sends the current text as `previousDraft` with an extra rule: "write a clearly DIFFERENT version —
+different opening, wording and closing ask, same facts" at temperature 0.9 (first drafts: 0.6). If the answer is the
+same text (case / punctuation / spacing ignored) it tries once more; `unchanged: true` = same both times.
+Editing subject / body by hand sets `draftEdited` (the app asks before Regenerate replaces it).
+
+**Automatic retries** (`retryWorker.js`, timed by `job.nextRetryAt` in the DB, so a restart doesn't lose them;
+checks every 2 s; never sends anything):
+- A failed draft (Groq error, timeout, the validator rejecting it twice) → `pending` with the error and
+  `nextRetryAt` = now + 30 s. After 5 automatic retries → `draft_failed` ("Try again" = `POST /jobs/process
+  { ids }`, which starts the count over).
+- Groq's daily limit → no 30 s retries: `nextRetryAt` = the reset time.
+- A setting to fix (wrong key, AI off, no name in the Profile) → no automatic retry.
+- An edit, "Try again" or delete before the time cancels the scheduled retry.
 
 ### Email finder (Tavily + Groq)
 
@@ -266,7 +302,7 @@ already belongs to another of your rows. Nothing is sent.
 | Method | Path | Body | Success |
 |---|---|---|---|
 | POST | `/jobs/process` | `{ ids? }` | `{ finding, drafting, started, message? }`. Rows without an email → finder, with one → drafter |
-| POST | `/jobs/:id/find` | | `{ job, message? }`. Searches again. Only for `not_found` rows or `pending` rows without an email, else `409` |
+| POST | `/jobs/:id/find` | | `{ job, message? }`. "Find again": one more search with words this row hasn't used. Only for `not_found` rows or `pending` rows without an email, else `409` |
 | GET | `/jobs/ai-status` | | also `finder: { enabled, busy, queued, pausedUntil, creditsUsedThisMonth, monthlyBudget, foundToday, notFoundToday }` |
 
 Also:
@@ -296,6 +332,14 @@ Also:
 - 401 → "TAVILY_API_KEY is wrong".
 
 `src/services/findWorker.js` is the in-process queue, the same pattern as the draft queue. Rows stuck in `finding` are queued again on startup.
+
+**Automatic retries** for `not_found`: 30 s later (`nextRetryAt`) it searches again, at most 3 searches per company
+(the first + 2 retries), and each retry with searches this row hasn't run (`findQueries`): "&lt;company&gt; careers
+email" → "… hr email" → "… jobs contact" (and new words for the website search when that wasn't found). Pages
+already read aren't extracted again and a found website is reused (`findDomain`), so retries cost less. All automatic
+tries of one company together use at most 8 Tavily credits (`findCredits`). With fewer than 50 credits left this
+month there's no automatic retry (the row says why). "Find again" always runs one more search (normal per-search
+cap) and no automatic retry follows it.
 
 ### Sending (Gmail SMTP)
 
@@ -429,7 +473,7 @@ Notes:
 ## Tests
 
 ```bash
-npm test                        # .env loader + AI drafts + finder + sending + replies, fakes only (0 real calls), throwaway local DBs
+npm test                        # .env loader + AI drafts + finder + sending + replies + companies page (roles, archive/delete, send again, retries), fakes only (0 real calls), throwaway local DBs
 npm run check-env               # which keys backend/.env provides — no values printed
 npm run setup-mail              # type your Gmail settings into backend/.env (password hidden; backup first; SEND_MODE=test)
 node scripts/smoke-send.mjs     # REAL Gmail test, TEST mode only: 3 emails to SEND_TEST_TO, 60s apart

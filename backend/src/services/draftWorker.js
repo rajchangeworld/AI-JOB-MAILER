@@ -1,11 +1,14 @@
 // In-process draft queue (single server instance, no Redis).
-// pending + email → 'drafting' → AI → 'drafted' (or back to 'pending' with a short error).
+// pending + email → 'drafting' → AI → 'drafted'
+// A failed draft goes back to 'pending' with a short error and `nextRetryAt` = now + 30s (the retry worker picks
+// it up — also after a restart). After DRAFT_AUTO_RETRIES failed retries → 'draft_failed' ("Try again").
+// Groq's daily limit: no 30s retries — `nextRetryAt` = when the limit resets.
 import { env } from '../config/env.js';
-import { Job } from '../models/Job.js';
+import { DRAFT_AUTO_RETRIES, Job, RETRY_DELAY_MS } from '../models/Job.js';
 import { Profile } from '../models/Profile.js';
 import { ApiError } from '../utils/http.js';
 import { AiAuthError, AiLimitError } from './groq.js';
-import { AI_OFF_MESSAGE, buildDraft, draftErrorMessage, isLimitMessage, limitMessage } from './draft.js';
+import { AI_OFF_MESSAGE, buildDraft, draftErrorMessage, isLimitMessage, isRetryableDraftError, limitMessage } from './draft.js';
 
 const queue = []; // [{ id, userId }] waiting, in processing order
 const waiting = new Set(); // ids in `queue`
@@ -26,9 +29,10 @@ const log = (line) => console.log(line);
 /**
  * Queue a user's rows for drafting. Only rows that are 'pending', have an email and belong to the user
  * are taken. `ids` omitted → all of the user's eligible rows.
+ * `auto` = an automatic retry (keeps counting failed tries); anything else starts the count again.
  * @returns {Promise<{ started: number, message?: string }>}
  */
-export async function enqueue(userId, ids) {
+export async function enqueue(userId, ids, { auto = false } = {}) {
   const filter = { user: userId, status: 'pending', email: HAS_EMAIL };
   if (ids) {
     const valid = [...new Set(ids.map(String))].filter(isObjectId);
@@ -36,12 +40,12 @@ export async function enqueue(userId, ids) {
     filter._id = { $in: valid };
   }
   if (!env.AI_ENABLED) {
-    await Job.updateMany(filter, { $set: { error: AI_OFF_MESSAGE } });
+    await Job.updateMany(filter, { $set: { error: AI_OFF_MESSAGE, nextRetryAt: null } });
     return { started: 0, message: AI_OFF_MESSAGE };
   }
   if (isPaused()) {
     const message = limitMessage(pausedUntil);
-    await Job.updateMany(filter, { $set: { error: message } });
+    await Job.updateMany(filter, { $set: { error: message, nextRetryAt: new Date(pausedUntil) } }); // try at the reset
     return { started: 0, message };
   }
 
@@ -49,7 +53,7 @@ export async function enqueue(userId, ids) {
   if (!rows.length) return { started: 0 };
   await Job.updateMany(
     { _id: { $in: rows.map((r) => r._id) }, status: 'pending' },
-    { $set: { status: 'drafting', error: '' } },
+    { $set: { status: 'drafting', error: '', nextRetryAt: null, ...(!auto && { draftAttempts: 0 }) } },
   );
   for (const r of rows) {
     const id = String(r._id);
@@ -92,6 +96,38 @@ async function settle(job, set) {
   return r.modifiedCount > 0;
 }
 
+/** A fresh AI text replaces whatever was there (also hand edits) */
+const draftedFields = (draft) => ({
+  subject: draft.subject,
+  body: draft.body,
+  status: 'drafted',
+  error: '',
+  draftedAt: new Date(),
+  draftModel: draft.model,
+  draftStale: false,
+  draftEdited: false,
+  draftAttempts: 0,
+  nextRetryAt: null,
+});
+
+/** "Send again" copy: its first draft should not repeat the email the company already got */
+async function previousFor(job) {
+  if (job.body || !job.copyOf) return null;
+  const original = await Job.findOne({ _id: job.copyOf, user: job.user }).select('subject body').lean();
+  return original?.body ? original : null;
+}
+
+/** What a failed draft leaves on the row: 30s retry, the limit's reset time, or a final 'draft_failed' */
+export function failureFields(job, err, now = Date.now()) {
+  const error = draftErrorMessage(err);
+  if (err instanceof AiLimitError) return { status: 'pending', error, nextRetryAt: new Date(err.resetAt) };
+  if (!isRetryableDraftError(err)) return { status: 'pending', error, nextRetryAt: null }; // a setting to fix first
+  const draftAttempts = (job.draftAttempts || 0) + 1;
+  return draftAttempts <= DRAFT_AUTO_RETRIES
+    ? { status: 'pending', error, draftAttempts, nextRetryAt: new Date(now + RETRY_DELAY_MS) }
+    : { status: 'draft_failed', error, draftAttempts, nextRetryAt: null };
+}
+
 async function draftOne({ id, userId }) {
   const job = await Job.findOne({ _id: id, user: userId });
   if (!job || job.status !== 'drafting') return; // deleted or changed while it waited
@@ -100,34 +136,30 @@ async function draftOne({ id, userId }) {
     return;
   }
   try {
-    const draft = await buildDraft(job, await profileFor(userId));
-    const saved = await settle(job, {
-      subject: draft.subject,
-      body: draft.body,
-      status: 'drafted',
-      error: '',
-      draftedAt: new Date(),
-      draftModel: draft.model,
-      draftStale: false,
-    });
+    const draft = await buildDraft(job, await profileFor(userId), { previous: await previousFor(job) });
+    const saved = await settle(job, draftedFields(draft));
     log(
       `[draft] job ${id} ${saved ? 'drafted' : 'discarded (row changed meanwhile)'} · ${draft.words} words · ` +
         `${draft.usage.total} tokens · ${draft.attempts} ${draft.attempts === 1 ? 'try' : 'tries'}`,
     );
   } catch (err) {
-    await settle(job, { status: 'pending', error: draftErrorMessage(err) });
-    log(`[draft] job ${id} failed · ${err.code || err.name}`);
+    const set = failureFields(job, err);
+    await settle(job, set);
+    log(
+      `[draft] job ${id} failed · ${err.code || err.name}` +
+        (set.status === 'draft_failed' ? ` · gave up after ${DRAFT_AUTO_RETRIES} retries` : set.nextRetryAt ? ' · retry scheduled' : ''),
+    );
     if (err instanceof AiLimitError) pauseUntil(err.resetAt);
     else if (err instanceof AiAuthError) await drain(draftErrorMessage(err)); // every call would fail the same way
   }
 }
 
-/** Everything still waiting → back to 'pending' with `error` */
-async function drain(error) {
+/** Everything still waiting → back to 'pending' with `error` (and when to try again, if known) */
+async function drain(error, nextRetryAt = null) {
   const items = queue.splice(0);
   waiting.clear();
   if (items.length) {
-    await Job.updateMany({ _id: { $in: items.map((i) => i.id) }, status: 'drafting' }, { $set: { status: 'pending', error } });
+    await Job.updateMany({ _id: { $in: items.map((i) => i.id) }, status: 'drafting' }, { $set: { status: 'pending', error, nextRetryAt } });
   }
 }
 
@@ -137,7 +169,7 @@ export const pauseDrafts = (resetAt) => pauseUntil(resetAt);
 /** Daily quota used up: stop, park the queue, and pick everything up again after the reset */
 function pauseUntil(resetAt) {
   pausedUntil = new Date(resetAt).getTime();
-  drain(limitMessage(resetAt)).catch((err) => console.error(`✖ draft worker: ${err.message}`));
+  drain(limitMessage(resetAt), new Date(resetAt)).catch((err) => console.error(`✖ draft worker: ${err.message}`));
   clearTimeout(resumeTimer);
   resumeTimer = setTimeout(resumeAfterLimit, Math.max(0, pausedUntil - Date.now()) + 5000);
   resumeTimer.unref?.();
@@ -170,11 +202,14 @@ export async function startDraftWorker() {
   }
   let parked = [];
   if (env.AI_ENABLED) {
+    const now = Date.now();
     parked = (
       await Job.find({ status: 'pending', email: HAS_EMAIL, error: { $ne: '' } })
-        .select('_id user error')
+        .select('_id user error nextRetryAt')
         .lean()
-    ).filter((j) => j.error === AI_OFF_MESSAGE || isLimitMessage(j.error));
+    )
+      .filter((j) => j.error === AI_OFF_MESSAGE || isLimitMessage(j.error))
+      .filter((j) => !(j.nextRetryAt && j.nextRetryAt.getTime() > now)); // a known reset time: the retry worker waits for it
   }
   const byUser = new Map();
   for (const j of [...stuck, ...parked]) {
@@ -189,14 +224,19 @@ export async function startDraftWorker() {
 
 // ---------------------------------------------------------------- regenerate now
 
-/** Drafts one row right away (not queued). Used by POST /jobs/:id/regenerate. Returns the updated doc. */
+/**
+ * Drafts one row right away (not queued). Used by POST /jobs/:id/regenerate → { job, unchanged }.
+ * The current text goes to the AI as `previousDraft` ("write a clearly different version", higher temperature);
+ * if the same text still comes back it tries once more, and `unchanged` says it was the same both times.
+ */
 export async function draftNow(job) {
   if (!env.AI_ENABLED) throw new ApiError(503, AI_OFF_MESSAGE);
   if (isPaused()) throw new ApiError(503, limitMessage(pausedUntil));
   const profile = await Profile.findOne({ user: job.user }).lean();
+  const previous = job.body ? { subject: job.subject, body: job.body } : await previousFor(job);
   let draft;
   try {
-    draft = await buildDraft(job, profile);
+    draft = await buildDraft(job, profile, { previous });
   } catch (err) {
     if (err instanceof AiLimitError) {
       pauseUntil(err.resetAt);
@@ -206,25 +246,15 @@ export async function draftNow(job) {
   }
   log(
     `[draft] job ${job.id} regenerated · ${draft.words} words · ${draft.usage.total} tokens · ` +
-      `${draft.attempts} ${draft.attempts === 1 ? 'try' : 'tries'}`,
+      `${draft.attempts} ${draft.attempts === 1 ? 'try' : 'tries'}${draft.unchanged ? ' · same text as before' : ''}`,
   );
   const updated = await Job.findOneAndUpdate(
     { _id: job._id, user: job.user, status: job.status, updatedAt: job.updatedAt },
-    {
-      $set: {
-        subject: draft.subject,
-        body: draft.body,
-        status: 'drafted',
-        error: '',
-        draftedAt: new Date(),
-        draftModel: draft.model,
-        draftStale: false,
-      },
-    },
+    { $set: draftedFields(draft) },
     { returnDocument: 'after' },
   );
   if (!updated) throw ApiError.conflict('The row changed in the meantime — Regenerate again');
-  return updated;
+  return { job: updated, unchanged: Boolean(draft.unchanged) };
 }
 
 // ---------------------------------------------------------------- status

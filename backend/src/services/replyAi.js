@@ -45,7 +45,7 @@ function toDeadline(value) {
 
 /** → { category, summary, nextStep, deadline, tokens } — throws AiLimitError / AiError */
 export async function classifyReply({ company, role, mySubject, theirReply }) {
-  const input = { company: clip(company, 120), role: clip(role, 40), mySubject: clip(mySubject, 200), theirReply: clip(theirReply, MAX_REPLY_CHARS) };
+  const input = { company: clip(company, 120), role: clip(role, 80), mySubject: clip(mySubject, 200), theirReply: clip(theirReply, MAX_REPLY_CHARS) };
   const res = await chatJSON({ system: CLASSIFY_PROMPT, user: JSON.stringify(input), maxTokens: 400, temperature: 0.2 });
   const d = res.data || {};
   if (!CATEGORIES.includes(d.category)) throw new AiError('AI returned an invalid category', 'FORMAT');
@@ -80,7 +80,7 @@ export function checkReplyDraft(body, me) {
 export async function draftReply({ company, role, category, theirReply, me }) {
   const input = {
     company: clip(company, 120),
-    role: clip(role, 40),
+    role: clip(role, 80),
     category: category || 'unclassified',
     theirReply: clip(theirReply, MAX_REPLY_CHARS),
     me: { fullName: me.fullName || '', phone: me.phone || '', portfolio: me.portfolio || '', github: me.github || '', linkedin: me.linkedin || '' },

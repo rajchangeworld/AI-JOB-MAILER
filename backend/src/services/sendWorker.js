@@ -5,6 +5,7 @@
 import { env } from '../config/env.js';
 import { Job } from '../models/Job.js';
 import { Message } from '../models/Message.js';
+import { SendLog } from '../models/SendLog.js';
 import { Profile } from '../models/Profile.js';
 import { SendQueue, queueFor } from '../models/SendQueue.js';
 import { maskEmail, sendRaw, verifySmtp } from '../utils/mailer.js';
@@ -64,18 +65,24 @@ const dailyLimitOf = (profile) => profile?.dailyLimit || 400;
 
 /**
  * Everything that left Gmail in the last 24h, oldest first → [{ sentAt }]: application emails (also ones that
- * bounced later) + replies written in the Replies inbox. TEST and LIVE sends both count — they go out through the
- * same Gmail account, so switching modes never resets the daily limit.
+ * bounced later, and sent rows deleted since — SendLog) + replies written in the Replies inbox. TEST and LIVE sends
+ * both count — they go out through the same Gmail account, so switching modes never resets the daily limit.
  */
 const SENT_MODES = { $in: ['test', 'live'] };
 async function sentInWindow(userId, now) {
   const since = new Date(now - DAY);
-  const [jobs, replies] = await Promise.all([
+  const [jobs, replies, deleted] = await Promise.all([
     Job.find({ user: userId, sentMode: SENT_MODES, sentAt: { $gt: since } }).select('sentAt').lean(),
     Message.find({ user: userId, direction: 'out', kind: 'reply', sentMode: SENT_MODES, date: { $gt: since } }).select('date').lean(),
+    SendLog.find({ user: userId, sentAt: { $gt: since } }).select('sentAt').lean(),
   ]);
-  return [...jobs.map((j) => ({ sentAt: j.sentAt })), ...replies.map((m) => ({ sentAt: m.date }))].sort((a, b) => a.sentAt - b.sentAt);
+  return [...jobs, ...deleted.map((d) => ({ sentAt: d.sentAt })), ...replies.map((m) => ({ sentAt: m.date }))]
+    .map((x) => ({ sentAt: x.sentAt }))
+    .sort((a, b) => a.sentAt - b.sentAt);
 }
+
+/** "Send again" copy the user confirmed: the only kind of row allowed to email a company that already got one */
+const confirmedCopy = (job) => Boolean(job.allowDuplicate && job.dupConfirmedAt);
 
 const setQueue = (userId, set) => SendQueue.findOneAndUpdate({ user: userId }, { $set: set }, { upsert: true, returnDocument: 'after' });
 const pauseUser = (userId, reason, until = null) => setQueue(userId, { paused: true, pausedReason: reason, pausedUntil: until });
@@ -137,7 +144,9 @@ async function recheck(job) {
   const sentLive = await Job.find({ user: job.user, _id: { $ne: job._id }, status: 'sent', sentMode: 'live' })
     .select('company companyKey email')
     .lean();
-  const dup = sentLive.find((o) => o.email === job.email || o.companyKey === job.companyKey || (dom && emailDomain(o.email) === dom));
+  // a confirmed "Send again" copy may follow its own company's sent emails — never another company's
+  const others = confirmedCopy(job) ? sentLive.filter((o) => o.companyKey !== job.companyKey) : sentLive;
+  const dup = others.find((o) => o.email === job.email || o.companyKey === job.companyKey || (dom && emailDomain(o.email) === dom));
   return dup ? SEND_MESSAGES.duplicate(dup.company) : null;
 }
 
@@ -302,13 +311,16 @@ export function replyRoutingWarnings(status) {
 export async function previewSend(userId, { includeLow = false } = {}) {
   const [drafted, sendable, notFound, status] = await Promise.all([
     Job.countDocuments({ user: userId, status: 'drafted' }),
-    Job.find(sendableFilter(userId)).select('emailConfidence draftStale').lean(),
+    Job.find(sendableFilter(userId)).select('company emailConfidence draftStale archived allowDuplicate dupConfirmedAt').lean(),
     Job.countDocuments({ user: userId, status: 'not_found' }),
     getQueueStatus(userId),
   ]);
   const lowConfidence = sendable.filter((j) => j.emailConfidence === 'low').length;
   const willQueue = includeLow ? sendable.length : sendable.length - lowConfidence;
-  const stale = sendable.filter((j) => j.draftStale && (includeLow || j.emailConfidence !== 'low')).length;
+  const going = sendable.filter((j) => includeLow || j.emailConfidence !== 'low');
+  const stale = going.filter((j) => j.draftStale).length;
+  const archived = going.filter((j) => j.archived).length;
+  const again = going.filter(confirmedCopy).map((j) => j.company);
   const gap = status.gapSeconds / 60;
   const already = status.queued + status.sending;
   const total = already + willQueue;
@@ -321,12 +333,14 @@ export async function previewSend(userId, { includeLow = false } = {}) {
   if (!status.hasResume) warnings.push(SEND_MESSAGES.noResume);
   if (env.SEND_MODE === 'test') warnings.push(`TEST mode — all emails go to ${status.testTo}, not to companies`);
   if (stale) warnings.push(`${stale} draft${stale === 1 ? '' : 's'}: role/info changed — Regenerate, or send as is`);
+  if (again.length) warnings.push(`Send again (you confirmed it): ${again.join(', ')} — already emailed before`);
+  if (archived) warnings.push(`${archived} archived draft${archived === 1 ? ' is' : 's are'} included — archive only hides rows in the list`);
   warnings.push(...replyRoutingWarnings(status));
   if (total > status.remainingToday) warnings.push(`Only ${status.remainingToday} more can go today (daily limit) — the rest go out on their own over the next 24 hours`);
   if (drafted > sendable.length) warnings.push(`${drafted - sendable.length} drafts are missing an email/subject/body — they will be skipped`);
   if (already) warnings.push(`${already} already queued — the new ones go after them`);
 
-  return { drafted, willQueue, lowConfidence, stale, notFound, remainingToday: status.remainingToday, gapMinutes: status.gapMinutes, etaMinutes, mode: env.SEND_MODE, testTo: status.testTo, warnings };
+  return { drafted, willQueue, lowConfidence, stale, archived, sendAgain: again.length, notFound, remainingToday: status.remainingToday, gapMinutes: status.gapMinutes, etaMinutes, mode: env.SEND_MODE, testTo: status.testTo, warnings };
 }
 
 /** drafted → queued (order kept). Unpauses a manual pause. */

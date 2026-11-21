@@ -1,5 +1,5 @@
-import { JOB_ROLES } from '../utils/constants.js';
 import { isEmail } from '../utils/validation.js';
+import { cleanRole, ROLE_MAX, ROLE_SUGGESTIONS } from '../utils/role.js';
 
 export const COMPANY_MAX = 120;
 export const ABOUT_MAX = 1000;
@@ -11,7 +11,8 @@ export function validateCompany(form) {
   const company = form.company.trim();
   if (!company) errors.company = 'Company name is required';
   else if (company.length > COMPANY_MAX) errors.company = `Max ${COMPANY_MAX} characters`;
-  if (!form.role) errors.role = 'Role is required';
+  const role = cleanRole(form.role);
+  if (role.error) errors.role = role.error;
   if (form.email.trim() && !isEmail(form.email)) errors.email = 'Invalid email';
   if (form.about.trim().length > ABOUT_MAX) errors.about = `Max ${ABOUT_MAX} characters`;
   return errors;
@@ -41,10 +42,10 @@ function Field({ id, label, req, hint, error, className = '', children }) {
 }
 
 /**
- * Company name*, Role*, Email, "About the company".
- * Used by the "Ek company" form and the edit drawer. `onChange(key, value)`.
+ * Company name*, Role* (free text + suggestions), Email, "About the company".
+ * Used by the "One company" form and the edit drawer. `onChange(key, value)`.
  */
-export default function CompanyFields({ idPrefix, form, errors = {}, onChange, disabled, companyRef, className }) {
+export default function CompanyFields({ idPrefix, form, errors = {}, onChange, disabled, companyRef, className, roleOptions = ROLE_SUGGESTIONS }) {
   const id = (k) => `${idPrefix}-${k}`;
   const bind = (k) => ({
     id: id(k),
@@ -68,17 +69,20 @@ export default function CompanyFields({ idPrefix, form, errors = {}, onChange, d
         />
       </Field>
 
-      <Field id={id('role')} label="Role" req error={errors.role}>
-        <select className={`select ${form.role ? '' : 'is-placeholder'}`} {...bind('role')}>
-          <option value="" disabled>
-            Choose a role
-          </option>
-          {JOB_ROLES.map((r) => (
-            <option key={r.value} value={r.value}>
-              {r.label}
-            </option>
+      <Field id={id('role')} label="Role" req hint="Any role — e.g. Flutter Developer, SDE-1 Backend, UI/UX Intern" error={errors.role}>
+        <input
+          className="input"
+          placeholder="e.g. Flutter Developer"
+          maxLength={ROLE_MAX}
+          autoComplete="off"
+          list={id('role-list')}
+          {...bind('role')}
+        />
+        <datalist id={id('role-list')}>
+          {roleOptions.map((r) => (
+            <option key={r} value={r} />
           ))}
-        </select>
+        </datalist>
       </Field>
 
       <Field id={id('email')} label="Email" hint="Optional — leave empty and AI will find it" error={errors.email}>

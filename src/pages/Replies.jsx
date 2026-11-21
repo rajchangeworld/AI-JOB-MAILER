@@ -9,7 +9,8 @@ import EmptyState from '../components/EmptyState.jsx';
 import Icon from '../components/Icon.jsx';
 import { AttachmentChip, Linkified } from '../components/EmailPreview.jsx';
 import { CategoryPill, Skeleton, Spinner } from '../components/Feedback.jsx';
-import { CATEGORIES, REPLY_FILTERS, ROLE_TITLE } from '../utils/constants.js';
+import { CATEGORIES, REPLY_FILTERS } from '../utils/constants.js';
+import { roleTitle } from '../utils/role.js';
 import { deadlineInfo, formatDateTime, timeAgo } from '../utils/timeAgo.js';
 
 // Unsent reply text per thread — survives switching threads (kept in memory only)
@@ -407,7 +408,7 @@ function ThreadView({ id }) {
             {thread.company} <CategoryPill category={thread.category} />
           </h2>
           <p>
-            {ROLE_TITLE[thread.role] || 'Application'} · {thread.fromName ? `${thread.fromName} · ` : ''}
+            {roleTitle(thread.role) || 'Application'} · {thread.fromName ? `${thread.fromName} · ` : ''}
             {whoReplied(thread)}
           </p>
         </div>

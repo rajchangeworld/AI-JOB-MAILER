@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "test": "node test/env-loader.test.mjs && node test/setup-mail.test.mjs && node test/drafts.test.mjs && node test/finder.test.mjs && node test/send.test.mjs && node test/replies.test.mjs",
+    "test": "node test/env-loader.test.mjs && node test/setup-mail.test.mjs && node test/drafts.test.mjs && node test/finder.test.mjs && node test/send.test.mjs && node test/replies.test.mjs && node test/companies.test.mjs",
     "check-env": "node scripts/check-env.mjs",
     "setup-mail": "node scripts/setup-mail.mjs",
     "check-replies": "node scripts/check-replies.mjs"

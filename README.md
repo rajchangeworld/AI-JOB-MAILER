@@ -2,7 +2,8 @@
 
 Apply to many companies without writing every email by hand:
 
-1. **Add companies** — one by one or paste a list. Role per company; the email is optional.
+1. **Add companies** — one by one or paste a list. Any role per company ("Flutter Developer", "SDE-1 Backend",
+   "UI/UX Intern"); the email is optional. Rows can be archived (hidden) or deleted, one by one or ticked in bulk.
 2. **AI finds the email** — HR / careers address via web search when you don't have one (Tavily + Groq).
 3. **AI drafts** — a short, role-specific email per company from your profile (Groq). You review it.
 4. **Send** — from your Gmail, **one email every 3 minutes** (your daily limit, max 500 per 24h), resume attached,
@@ -190,9 +191,12 @@ profile = { fullName, senderEmail, phone, portfolio, github, linkedin, summary,
 | `listJobs` | GET | `/jobs` | | `{ jobs, queue }` |
 | `createJobs` | POST | `/jobs/bulk` | `{ rows: [{ company, email, role }] }` | `{ created, skippedDuplicates: [{ company, reason, existingStatus }] }` |
 | `updateJob` | PATCH | `/jobs/:id` | any of `{ email, role, subject, body }` | `{ job }` |
-| `deleteJob` | DELETE | `/jobs/:id` | | `{ ok }` |
-| `processJobs` | POST | `/jobs/process` | `{ ids }` | `{ started }` |
-| `regenerateDraft` | POST | `/jobs/:id/regenerate` | | `{ job }` |
+| `deleteJob` | DELETE | `/jobs/:id` | | `{ ok }` (also its reply thread; not while queued / sending) |
+| `archiveJob` | PATCH | `/jobs/:id/archive` | `{ archived }` (`false` = unarchive) | `{ job }` |
+| `bulkJobAction` | POST | `/jobs/bulk-action` | `{ ids, action: 'archive' \| 'unarchive' \| 'delete' }` | `{ done, skipped }` |
+| `sendAgain` | POST | `/jobs/:id/send-again` | | `{ job }` (a confirmed copy of a sent row, new AI draft) |
+| `processJobs` | POST | `/jobs/process` | `{ ids }` | `{ started }` ("Try again", also for `draft_failed`) |
+| `regenerateDraft` | POST | `/jobs/:id/regenerate` | | `{ job, unchanged }` (a clearly different version) |
 | `approveJobs` | POST | `/jobs/approve` | `{ ids }` | `{ queued, queue }` (drafted → queued) |
 | `cancelQueued` | POST | `/jobs/:id/cancel` | | `{ job }` (queued → drafted) |
 | `retryJob` | POST | `/jobs/:id/retry` | | `{ job }` (failed → queued) |
@@ -211,6 +215,8 @@ queue  = { running, pausedReason: null | 'manual' | 'daily_limit', sentToday, da
 job    = { id, company, companyKey, email, emailSource, emailConfidence, role, status, subject, body, error,
            queuePosition, eta, sentAt, hasReply, replyThreadId, createdAt }
          // status: pending → finding → (not_found | drafting) → drafted → queued → sending → (sent | failed | skipped)
+         //         drafting → draft_failed after 5 automatic retries; nextRetryAt = when the server tries again
+         // also: archived, allowDuplicate (Send again copy), nextRetryAt, draftAttempts, findAttempts, draftEdited
 thread = { id, jobId, company, role, fromName, fromEmail, category, unread, summary, nextStep, deadline,
            messages: [{ from: 'me' | 'them', fromEmail, subject, body, at }], updatedAt }
 ```

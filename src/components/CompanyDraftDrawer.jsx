@@ -8,11 +8,14 @@ import StatusPill from './StatusPill.jsx';
 import { Spinner } from './Feedback.jsx';
 import { useToast } from './Toast.jsx';
 import { useConfirm } from './ConfirmDialog.jsx';
-import { CONFIDENCE, ROLE_TITLE } from '../utils/constants.js';
+import { CONFIDENCE } from '../utils/constants.js';
+import { roleTitle } from '../utils/role.js';
+import { isOlderVersion } from '../utils/jobs.js';
 import { prettyUrl } from '../utils/format.js';
 import { formatDateTime } from '../utils/timeAgo.js';
 
-const pick = (job) => ({ subject: job.subject || '', body: job.body || '' });
+const pick = (job) => ({ subject: job.subject || '', body: job.body || '', at: job.updatedAt || '' });
+const textOf = ({ subject, body }) => ({ subject, body });
 const words = (text) => text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 
 /**
@@ -24,9 +27,9 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
   const toast = useToast();
   const confirm = useConfirm();
 
-  // `base` = the server text the form started from; dirty = the form differs from it
+  // `base` = the server text the form started from (+ its updatedAt); dirty = the form differs from it
   const [base, setBase] = useState(() => pick(job));
-  const [form, setForm] = useState(base);
+  const [form, setForm] = useState(() => textOf(base));
   const [mode, setMode] = useState('edit');
   const [busy, setBusy] = useState(null); // 'save' | 'regen'
   const [error, setError] = useState('');
@@ -37,16 +40,18 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
   const follow = (j) => {
     const next = pick(j);
     setBase(next);
-    setForm(next);
+    setForm(textOf(next));
   };
 
-  // The server text changed (regenerated elsewhere, polling) and nothing is typed here → show it
+  // The server text changed (regenerated elsewhere, polling) and nothing is typed here → show it.
+  // Never step back to an OLDER version (a slow poll that was read before the new draft was saved).
   useEffect(() => {
     const next = pick(job);
     if (next.subject === base.subject && next.body === base.body) return;
+    if (isOlderVersion(next.at, base.at)) return;
     if (!dirty) follow(job);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job.subject, job.body]);
+  }, [job.subject, job.body, job.updatedAt]);
 
   const close = async () => {
     if (busy) return;
@@ -88,10 +93,11 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
   };
 
   const regenerate = async () => {
-    if (dirty) {
+    // typed here (unsaved) or saved earlier by hand: either way the AI text replaces it
+    if (dirty || job.draftEdited) {
       const ok = await confirm({
         title: 'Write a new draft?',
-        message: 'Regenerating will discard your unsaved changes.',
+        message: 'Your edits will be lost — the AI writes a new version from scratch.',
         confirmLabel: 'Regenerate',
         icon: 'sparkles',
       });
@@ -100,10 +106,11 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
     setBusy('regen');
     setError('');
     try {
-      const { job: updated } = await api.regenerateDraft(job.id);
-      onSaved(updated);
+      const { job: updated, unchanged } = await api.regenerateDraft(job.id);
+      onSaved(updated); // also drops any list refresh that was already on its way with the old text
       follow(updated);
-      toast.success('New draft ready');
+      if (unchanged) toast.warning('The AI wrote the same text again — try once more, or edit it yourself');
+      else toast.success('New draft ready');
     } catch (e) {
       setError(e.message || 'Could not regenerate');
     } finally {
@@ -127,7 +134,7 @@ export default function CompanyDraftDrawer({ job, onClose, onSaved }) {
           </button>
         </div>
         <div className="source-line">
-          <span>{ROLE_TITLE[job.role] || 'Choose a role'}</span>
+          <span>{roleTitle(job.role) || 'No role'}</span>
           {job.draftedAt && (
             <>
               <span aria-hidden="true">·</span>

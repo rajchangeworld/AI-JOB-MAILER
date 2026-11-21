@@ -19,9 +19,12 @@ router.post('/reset-test-sends', asyncHandler(jobs.resetTestSends));
 router.post('/preview', asyncHandler(jobs.previewJobs));
 router.post('/bulk', asyncHandler(jobs.bulkCreate));
 router.post('/process', asyncHandler(jobs.processJobs));
+router.post('/bulk-action', asyncHandler(jobs.bulkAction)); // archive / unarchive / delete many
 router.patch('/reorder', asyncHandler(jobs.reorderJobs)); // fixed paths before /:id, or they'd be taken as ids
 router.patch('/:id', asyncHandler(jobs.updateJob));
 router.delete('/:id', asyncHandler(jobs.deleteJob));
+router.patch('/:id/archive', asyncHandler(jobs.archiveJob));
+router.post('/:id/send-again', asyncHandler(jobs.sendAgain));
 router.post('/:id/regenerate', asyncHandler(jobs.regenerateDraft));
 router.post('/:id/find', asyncHandler(jobs.findAgain));
 router.post('/:id/cancel', asyncHandler(jobs.cancelJob));

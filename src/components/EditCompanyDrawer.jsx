@@ -7,8 +7,10 @@ import { Spinner } from './Feedback.jsx';
 import { useToast } from './Toast.jsx';
 import { useConfirm } from './ConfirmDialog.jsx';
 import CompanyFields, { validateCompany } from './CompanyFields.jsx';
-import { JOB_ROLE_LABEL, STATUS } from '../utils/constants.js';
+import { STATUS } from '../utils/constants.js';
 import { isLocked } from '../utils/jobs.js';
+import { roleSuggestions, roleTitle } from '../utils/role.js';
+import { useApp } from '../context/AppContext.jsx';
 
 const FIELDS = ['company', 'email', 'role', 'about'];
 
@@ -16,12 +18,14 @@ const FIELDS = ['company', 'email', 'role', 'about'];
 export default function EditCompanyDrawer({ job, focusField, onClose, onSaved }) {
   const toast = useToast();
   const confirm = useConfirm();
+  const { jobs } = useApp();
+  const roleOptions = useMemo(() => roleSuggestions(jobs), [jobs]);
   // snapshot when opened; polling may update `job` underneath without touching the form
   const initial = useMemo(
     () => ({
       company: job.company,
       email: job.email || '',
-      role: JOB_ROLE_LABEL[job.role] ? job.role : '', // old 'auto' rows → "Choose a role"
+      role: roleTitle(job.role), // free text; rows saved before show their old title (mern → MERN Stack Developer)
       about: job.about || '',
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -132,6 +136,7 @@ export default function EditCompanyDrawer({ job, focusField, onClose, onSaved })
             errors={errors}
             onChange={onChange}
             disabled={locked || saving}
+            roleOptions={roleOptions}
           />
 
           {willReopen && (

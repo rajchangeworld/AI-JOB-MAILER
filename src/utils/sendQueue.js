@@ -64,9 +64,9 @@ export function queueState(status) {
   return { key: 'idle', label: 'Empty' };
 }
 
-/** "#3 queue me · ~6 min" for the 3rd queued row */
+/** "#3 in the queue · ~6 min" for the 3rd queued row */
 export function queuedRowText(position, status, now = Date.now()) {
-  const head = `#${position} queue me`;
+  const head = `#${position} in the queue`;
   if (!status) return head;
   if (!status.sendingEnabled) return `${head} · sending OFF`;
   if (status.paused) return `${head} · paused`;

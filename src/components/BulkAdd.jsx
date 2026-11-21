@@ -6,8 +6,9 @@ import CodeEditor from './CodeEditor.jsx';
 import FileDrop from './FileDrop.jsx';
 import Icon from './Icon.jsx';
 import { Spinner } from './Feedback.jsx';
-import { parseBulkText, stripCsvHeader } from '../utils/parseInput.js';
-import { JOB_ROLES, JOB_ROLE_LABEL, SAMPLE_INPUT } from '../utils/constants.js';
+import { normalizeCsv, parseBulkText } from '../utils/parseInput.js';
+import { SAMPLE_INPUT } from '../utils/constants.js';
+import { ROLE_MAX, roleSuggestions, roleTitle } from '../utils/role.js';
 import { keys, readLocal, writeLocal } from '../utils/storage.js';
 import { plural } from '../utils/format.js';
 import { alreadyAddedText, matchOf } from '../utils/jobs.js';
@@ -17,9 +18,9 @@ const MAX_CSV_BYTES = 2 * 1024 * 1024;
 const PREVIEW_DELAY = 400;
 
 const EXAMPLES = [
-  ['Swiggy, careers@swiggy.in, react native', 'email given'],
-  ['Zomato, , frontend, food delivery app', 'AI will find the email'],
-  ['hr@cred.club, mern', 'company = Cred'],
+  ['Swiggy, careers@swiggy.in, Flutter Developer', 'email given'],
+  ['Zomato, , UI/UX Intern, food delivery app', 'AI will find the email'],
+  ['hr@cred.club, SDE-1 Backend', 'company = Cred'],
   ['Groww', 'default role is used'],
 ];
 
@@ -44,7 +45,8 @@ export default function BulkAdd({ jobs, onAdded }) {
   const roleKey = keys.companiesDefaultRole(user.id);
 
   const [text, setText] = useState(() => readLocal(draftKey, '') || '');
-  const [defaultRole, setDefaultRole] = useState(() => readLocal(roleKey, '') || '');
+  const [defaultRole, setDefaultRole] = useState(() => roleTitle(readLocal(roleKey, '') || ''));
+  const roleOptions = useMemo(() => roleSuggestions(jobs), [jobs]);
   const [preview, setPreview] = useState(null); // { key, rows, summary }
   const [error, setError] = useState(null); // { key, message }
   const [adding, setAdding] = useState(false);
@@ -124,7 +126,7 @@ export default function BulkAdd({ jobs, onAdded }) {
         toast.error(`${f.name} is larger than 2 MB`);
         continue;
       }
-      const content = stripCsvHeader(await f.text());
+      const content = normalizeCsv(await f.text()); // a header row → every column in its place
       if (!content.trim()) continue;
       appendText(content);
       added += content.split(/\r?\n/).filter((l) => l.trim()).length;
@@ -184,19 +186,21 @@ export default function BulkAdd({ jobs, onAdded }) {
               <label className="field__label" htmlFor="default-role">
                 Default role
               </label>
-              <select
+              <input
                 id="default-role"
-                className="select"
+                className="input"
                 value={defaultRole}
+                maxLength={ROLE_MAX}
+                placeholder="For lines without a role (optional)"
+                autoComplete="off"
+                list="default-role-list"
                 onChange={(e) => setDefaultRole(e.target.value)}
-              >
-                <option value="">None (write it in the line)</option>
-                {JOB_ROLES.map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {r.label}
-                  </option>
+              />
+              <datalist id="default-role-list">
+                {roleOptions.map((r) => (
+                  <option key={r} value={r} />
                 ))}
-              </select>
+              </datalist>
             </div>
             <span className="spacer" />
             <button type="button" className="btn btn--sm" onClick={insertSample}>
@@ -217,7 +221,7 @@ export default function BulkAdd({ jobs, onAdded }) {
             warnLines={warnLines}
             onDropFiles={onFiles}
             ariaLabel="Companies, one per line"
-            placeholder={'One company per line:\nCompany, email, role, about\n\nSwiggy, careers@swiggy.in, react native\nZomato, , frontend, food delivery app'}
+            placeholder={'One company per line:\nCompany, email, role, about\n\nSwiggy, careers@swiggy.in, Flutter Developer\nZomato, , UI/UX Intern, food delivery app'}
           />
 
           <FileDrop accept=".csv,.tsv,.txt,text/csv,text/plain" multiple onFiles={onFiles} compact label="CSV upload">
@@ -227,7 +231,8 @@ export default function BulkAdd({ jobs, onAdded }) {
             <span className="dropzone__text">
               <span className="dropzone__title">Drop a CSV here, or click to choose</span>
               <span className="dropzone__sub" style={{ display: 'block' }}>
-                Lines are added to the end of the box. A “Company, Email, Role, About” header row is skipped.
+                Lines are added to the end of the box. With a “Company, Email, Role, About” header row (any order), each
+                column goes in its place.
               </span>
             </span>
           </FileDrop>
@@ -237,7 +242,8 @@ export default function BulkAdd({ jobs, onAdded }) {
           <h3 className="card__title">Format</h3>
           <p className="card__desc">
             One company per line: <span className="mono">Company, email, role, about</span>. Email and about
-            are optional.
+            are optional — keep the empty email (<span className="mono">, ,</span>) so the role stays third. Any role
+            works.
           </p>
           <div className="help-box__examples">
             {EXAMPLES.map(([code, note]) => (
@@ -254,13 +260,10 @@ export default function BulkAdd({ jobs, onAdded }) {
             </dd>
             <dt>Roles</dt>
             <dd>
-              fe · frontend · react → <b>Frontend</b>
+              Any text, 2–80 characters: <b>Flutter Developer</b>, <b>SDE-1 Backend</b>, <b>UI/UX Intern</b>
               <br />
-              be · backend · node → <b>Backend</b>
-              <br />
-              mern · fullstack → <b>MERN</b>
-              <br />
-              rn · react native → <b>React Native</b>
+              Short forms still work: fe → <b>Frontend Developer</b>, be → <b>Backend Developer</b>, mern / full stack
+              → <b>MERN Stack Developer</b>, rn → <b>React Native Developer</b>
             </dd>
             <dt>One company = one email</dt>
             <dd>“Swiggy”, “Swiggy Pvt Ltd”, “swiggy.com” and @swiggy.in all count as the same company.</dd>
@@ -384,7 +387,7 @@ const PreviewTable = memo(function PreviewTable({ rows, stale }) {
                 <td data-label="Role" className="td-nowrap">
                   {r.role ? (
                     <span>
-                      {JOB_ROLE_LABEL[r.role] || r.role}
+                      {r.role}
                       {r.roleFromDefault && <span className="faint text-sm"> (default)</span>}
                     </span>
                   ) : (

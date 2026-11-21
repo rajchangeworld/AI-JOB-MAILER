@@ -3312,7 +3312,7 @@ button.msg__head:hover {
 }
 
 /* ==========================================================================
-   Companies page: stat cards, add (Ek company / Bulk add), ordered list
+   Companies page: stat cards, add (One company / Bulk add), ordered list
    ========================================================================== */
 .stat-cards--5 {
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -3839,4 +3839,84 @@ button.msg__head:hover {
 .reply-routing__note {
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
+   Companies list: selection + bulk actions, archive, automatic retries, free-text role
+   ========================================================================== */
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  margin-bottom: var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  font-size: var(--fs-sm);
+}
+.table tbody tr.is-selected td {
+  background: var(--panel-2);
+}
+.table .th-check .checkbox,
+.table .td-check .checkbox {
+  vertical-align: middle;
+}
+.checkbox:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+/* a disabled control can't show its own tooltip — this wrapper does */
+.tip-wrap {
+  display: inline-flex;
+  border-radius: var(--radius-sm);
+}
+.tip-wrap:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+.archive-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: calc(var(--s1, 4px) * -1) 0 var(--s3);
+}
+.retry-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warning);
+  white-space: nowrap;
+}
+.retry-line .countdown {
+  font-variant-numeric: tabular-nums;
+}
+.td-role {
+  max-width: 180px;
+}
+.td-role > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chip .icon {
+  flex: none;
+}
+
+@media (max-width: 720px) {
+  .td-role {
+    max-width: none;
+  }
+  .td-role > span {
+    white-space: normal;
+    text-align: right;
+  }
+  .retry-line {
+    white-space: normal;
+  }
+  .bulk-bar .spacer {
+    display: none;
+  }
 }

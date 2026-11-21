@@ -1,29 +1,25 @@
 // Role-specific application email: prompt, validation, one "Fix: …" retry.
 import { AiAuthError, AiError, AiFormatError, AiLimitError, chatJSON } from './groq.js';
+import { ROLE_MIN, roleTitle } from '../utils/role.js';
 
-export const ROLE_TITLES = {
-  frontend: 'Frontend',
-  backend: 'Backend',
-  mern: 'MERN Stack',
-  'react-native': 'React Native',
-};
+export const DRAFT_TEMPERATURE = 0.6;
+export const REGENERATE_TEMPERATURE = 0.9; // "write a clearly different version" needs more variety
 
 export const SYSTEM_PROMPT = `You write short, genuine job application emails for a developer.
 
-INPUT (JSON): company, role (frontend | backend | mern | react-native),
-about (optional text about the company, may be empty), profile
+INPUT (JSON): company, role (the job title exactly as the user wrote it,
+e.g. "Flutter Developer", "SDE-1 Backend", "UI/UX Intern"), about
+(optional text about the company, may be empty), profile
 { fullName, summary, skills[], projects[{name, description}], portfolio,
 github, linkedin, phone }.
 
 RULES:
 1. Use ONLY facts from \`profile\`. Never invent experience, years,
    companies, degrees, numbers, links or projects.
-2. Match the role:
-   frontend → React, JavaScript, UI, API integration
-   backend → Node.js, Express, MongoDB, REST APIs
-   mern → end-to-end features across MongoDB, Express, React, Node
-   react-native → Android/iOS apps, React Native experience
-   Pick the 2–3 projects most relevant to that role.
+2. Match the role: pick the 2–3 projects and the skills from profile
+   that fit \`role\` best. Write the role exactly as given. If the role
+   names a technology that profile does not list, do NOT claim it —
+   show the closest real experience instead.
 3. If \`about\` is given, add ONE specific line about the company based
    ONLY on it. If \`about\` is empty, the "why this company" line must be
    exactly: "I'd love to bring this experience to {company}'s team." and
@@ -37,9 +33,8 @@ RULES:
    the links that exist in profile → one clear ask → sign-off with
    fullName and phone (if present).
 7. Greeting: "Hi {company} Hiring Team,"
-8. Subject: "Application for {Role Title} Developer – {fullName}",
-   max 70 characters. Role titles: Frontend, Backend, MERN Stack,
-   React Native.
+8. Subject: "Application for {role} – {fullName}", with role exactly
+   as given.
 9. Describe each project ONLY with the words of its given description.
    Do not add features, libraries or technologies that are not listed
    there or in skills.
@@ -93,10 +88,29 @@ export function profileInput(profile = {}) {
 
 export const draftInput = (job, profile) => ({
   company: job.company,
-  role: job.role,
+  role: roleTitle(job.role), // old rows: 'mern' → 'MERN Stack Developer'
   about: str(job.about),
   profile: profileInput(profile),
 });
+
+/** Added to the system prompt when the user asks for a new version (Regenerate / Send again) */
+export const REGENERATE_RULE = `REGENERATE: the input has \`previousDraft\` — the last email written for this
+company. Write a clearly DIFFERENT version: a different opening line,
+different sentences and wording all the way through, and a different
+closing ask. You may pick or order the projects differently. Keep the
+same facts (still only from profile) and every rule above — if about is
+empty, the fixed company line from rule 3 stays exactly the same. Do not
+copy any other sentence from previousDraft.`;
+
+/** For "is the new draft the same as before?": case, punctuation and spacing ignored */
+export const sameDraftText = (a, b) => {
+  const n = (t) =>
+    String(t || '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  return n(a) === n(b);
+};
 
 // ---------------------------------------------------------------- example (from the user's own profile)
 
@@ -115,7 +129,7 @@ function relevantProjects(projects, role) {
 
 const firstSentence = (text) => (text.split(/(?<=[.!?])\s+/)[0] || '').slice(0, 220);
 
-export const subjectFor = (role, fullName) => `Application for ${ROLE_TITLES[role]} Developer – ${fullName}`;
+export const subjectFor = (role, fullName) => `Application for ${roleTitle(role)} – ${fullName}`;
 
 /** The only thing a draft may say about a company when `about` is empty */
 export const fixedCompanyLine = (company) => `I'd love to bring this experience to ${company}'s team.`;
@@ -127,8 +141,10 @@ function skillsLine(skills, role) {
   return picked.length > 1 ? `${picked.slice(0, -1).join(', ')} and ${picked.at(-1)}` : picked[0] || '';
 }
 
+const EXAMPLE_ROLE = 'React Native Developer';
+
 /**
- * A sample output for Swiggy / react-native with an EMPTY `about`, written only from this profile's facts.
+ * A sample output for Swiggy / "React Native Developer" with an EMPTY `about`, written only from this profile's facts.
  * It follows the prompt's own rules (structure, ~120 words for a typical profile, the fixed company line)
  * because the model copies it.
  */
@@ -139,7 +155,7 @@ export function exampleDraft(p) {
     [
       p.summary
         ? `I'm ${p.fullName}. ${firstSentence(p.summary)}`
-        : `I'm ${p.fullName}, and I'd like to apply for the React Native Developer role at Swiggy.`,
+        : `I'm ${p.fullName}, and I'd like to apply for the ${EXAMPLE_ROLE} role at Swiggy.`,
       skills && `Day to day I work with ${skills}.`,
     ]
       .filter(Boolean)
@@ -159,7 +175,7 @@ export function exampleDraft(p) {
   if (p.linkedin) lines.push(`LinkedIn: ${p.linkedin}`);
   lines.push(
     '',
-    `Could we schedule a short call this week to discuss the React Native role? I would be happy to walk you through ${
+    `Could we schedule a short call this week to discuss the ${EXAMPLE_ROLE} role? I would be happy to walk you through ${
       projects.length ? 'any of these projects' : 'my work'
     }.`,
     '',
@@ -167,13 +183,13 @@ export function exampleDraft(p) {
     p.fullName,
   );
   if (p.phone) lines.push(p.phone);
-  return { subject: subjectFor('react-native', p.fullName), body: lines.join('\n') };
+  return { subject: subjectFor(EXAMPLE_ROLE, p.fullName), body: lines.join('\n') };
 }
 
 export function systemPrompt(p) {
   return `${SYSTEM_PROMPT}
 
-EXAMPLE (input: company "Swiggy", role "react-native", about "" (empty), and the same profile as in the user message). Follow the format, not the exact words:
+EXAMPLE (input: company "Swiggy", role "${EXAMPLE_ROLE}", about "" (empty), and the same profile as in the user message). Follow the format, not the exact words:
 ${JSON.stringify(exampleDraft(p))}`;
 }
 
@@ -301,10 +317,12 @@ function companyClaims(body, p) {
   return [...new Set((text.match(CLAIM_WORDS) || []).map((w) => w.toLowerCase()))];
 }
 
-export function validateDraft({ subject, body }, { company, about = '', profile }) {
+export function validateDraft({ subject, body }, { company, about = '', profile, role = '' }) {
   const problems = [];
-  if (subject.length < 10 || subject.length > 80) {
-    problems.push(`subject must be 10–80 characters (now ${subject.length})`);
+  // a long free-text role makes a longer subject — still capped close to "Application for {role} – {name}"
+  const maxSubject = Math.max(80, (role ? subjectFor(role, profile.fullName).length : 0) + 10);
+  if (subject.length < 10 || subject.length > maxSubject) {
+    problems.push(`subject must be 10–${maxSubject} characters (now ${subject.length})`);
   }
   const words = countWords(body);
   if (words < 80 || words > 170) problems.push(`body must be 90–150 words (now ${words})`);
@@ -333,28 +351,48 @@ export function validateDraft({ subject, body }, { company, about = '', profile 
 
 // ---------------------------------------------------------------- build
 
+/** Draft errors worth an automatic retry in 30s. Not: settings the user must fix, or Groq's daily limit. */
+export function isRetryableDraftError(err) {
+  if (err instanceof AiLimitError || err instanceof AiAuthError) return false;
+  return !['AI_OFF', 'PROFILE', 'ROLE', 'MODEL', 'DAILY_LIMIT', 'AUTH'].includes(err?.code);
+}
+
 /**
- * buildDraft(job, profile) → { subject, body, model, usage, attempts, words }
+ * buildDraft(job, profile, { previous? }) → { subject, body, model, usage, attempts, words, unchanged }
+ * `previous` ({ subject, body }) = write a clearly different version of it, at a higher temperature; if the
+ * answer is still the same text, one more try. `unchanged` = it was the same both times.
  * Throws AiError subclasses (limit, auth, format, invalid …) — see draftErrorMessage().
  */
-export async function buildDraft(job, profile) {
+export async function buildDraft(job, profile, { previous = null } = {}) {
   const input = draftInput(job, profile);
   if (!input.profile.fullName) throw new AiError('Your Profile has no name — fill in the Profile first', 'PROFILE');
-  if (!ROLE_TITLES[input.role]) throw new AiError('Choose a role (frontend, backend, mern, react-native)', 'ROLE');
+  if (input.role.length < ROLE_MIN) throw new AiError('Add a role for this company first (Edit)', 'ROLE');
+  if (!previous?.body) return draftOnce(input, {});
 
-  const system = systemPrompt(input.profile);
+  const opts = { previous: { subject: str(previous.subject), body: str(previous.body) } };
+  const first = await draftOnce(input, opts);
+  if (!sameDraftText(first.body, opts.previous.body)) return { ...first, unchanged: false };
+  const second = await draftOnce(input, opts); // the model gave the same text back → once more
+  const usage = Object.fromEntries(Object.keys(first.usage).map((k) => [k, first.usage[k] + second.usage[k]]));
+  return { ...second, usage, attempts: first.attempts + second.attempts, unchanged: sameDraftText(second.body, opts.previous.body) };
+}
+
+async function draftOnce(baseInput, { previous }) {
+  const input = previous ? { ...baseInput, previousDraft: previous } : baseInput;
+  const system = previous ? `${systemPrompt(input.profile)}\n\n${REGENERATE_RULE}` : systemPrompt(input.profile);
+  const temperature = previous ? REGENERATE_TEMPERATURE : DRAFT_TEMPERATURE;
   let messages = [{ role: 'user', content: JSON.stringify(input) }];
   const usage = { prompt: 0, completion: 0, total: 0, calls: 0 };
   let problems = [];
 
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const res = await chatJSON({ system, messages });
+    const res = await chatJSON({ system, messages, temperature });
     usage.prompt += res.usage.prompt;
     usage.completion += res.usage.completion;
     usage.total += res.usage.total;
     usage.calls++;
     const draft = normalizeDraft(res.data);
-    problems = validateDraft(draft, { company: input.company, about: input.about, profile: input.profile });
+    problems = validateDraft(draft, { company: input.company, about: input.about, profile: input.profile, role: input.role });
     if (!problems.length) {
       return { ...draft, model: res.model, usage, attempts: attempt, words: countWords(draft.body) };
     }

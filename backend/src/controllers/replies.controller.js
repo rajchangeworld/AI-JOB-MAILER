@@ -14,6 +14,7 @@ import { AiAuthError, AiError, AiLimitError } from '../services/groq.js';
 import { draftReply } from '../services/replyAi.js';
 import { checkNow as runCheckNow, getReplyStatus } from '../services/replyWorker.js';
 import { sendDirect } from '../services/sendWorker.js';
+import { roleTitle } from '../utils/role.js';
 
 const MAX_BODY = 20_000;
 const FILL = /\[fill this\]/i;
@@ -44,7 +45,7 @@ function threadOut(t, messages) {
     id: String(t._id),
     jobId: String(t.job),
     company: t.company,
-    role: t.role,
+    role: roleTitle(t.role),
     fromEmail: t.fromEmail,
     fromName: t.fromName,
     category: t.category,
@@ -147,7 +148,7 @@ export async function aiDraft(req, res) {
   if (!last) throw ApiError.conflict('There is no reply from them in this conversation');
   const profile = (await Profile.findOne({ user: req.user._id }).lean()) || {};
   try {
-    const r = await draftReply({ company: t.company, role: t.role, category: t.category, theirReply: last.text, me: profile });
+    const r = await draftReply({ company: t.company, role: roleTitle(t.role), category: t.category, theirReply: last.text, me: profile });
     res.json(r);
   } catch (err) {
     if (err instanceof AiLimitError) pauseDrafts(err.resetAt);

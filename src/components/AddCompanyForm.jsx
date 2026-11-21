@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/index.js';
+import { useApp } from '../context/AppContext.jsx';
+import { roleSuggestions } from '../utils/role.js';
 import { useToast } from './Toast.jsx';
 import Icon from './Icon.jsx';
 import { Spinner } from './Feedback.jsx';
@@ -12,6 +14,8 @@ const CHECK_DELAY = 400;
 /** Tab A: add one company → POST /jobs/bulk with a single row */
 export default function AddCompanyForm({ onAdded }) {
   const toast = useToast();
+  const { jobs } = useApp();
+  const roleOptions = useMemo(() => roleSuggestions(jobs), [jobs]);
   const companyRef = useRef(null);
   const [form, setForm] = useState(EMPTY_COMPANY);
   const [errors, setErrors] = useState({});
@@ -59,7 +63,7 @@ export default function AddCompanyForm({ onAdded }) {
       const row = {
         company: form.company.trim(),
         email: form.email.trim(),
-        role: form.role,
+        role: form.role.trim(),
         about: form.about.trim(),
       };
       const { created, jobs, skipped } = await api.createJobs([row]);
@@ -91,6 +95,7 @@ export default function AddCompanyForm({ onAdded }) {
         errors={errors}
         onChange={onChange}
         companyRef={companyRef}
+        roleOptions={roleOptions}
       />
 
       <div className="add-form__foot">
